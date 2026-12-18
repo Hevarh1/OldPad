@@ -1,0 +1,419 @@
+import AppKit
+import QuartzCore
+
+final class ItemTileView: NSView {
+    private(set) var item: LaunchpadItem
+
+    private let contentLayer = CALayer()
+    private let jiggleContainer = CALayer()
+    private let mergeRingLayer = CALayer()
+    private let focusRingLayer = CALayer()
+    private let iconLayer = CALayer()
+    private let folderPreviewLayer = FolderPreviewLayer()
+    private let labelLayer = CATextLayer()
+    private let deleteBadgeLayer = CALayer()
+    private let deleteCrossLayer = CAShapeLayer()
+
+    private(set) var isJiggling = false
+    private(set) var isMergeTarget = false
+    private(set) var isKeyboardFocused = false
+    private var iconSize: CGFloat = 92
+
+    var isDeleteBadgeHit: ((NSPoint) -> Bool)? {
+        return { [weak self] point in
+            guard let self, self.isJiggling, let app = self.item.asApp, app.isRemovable else { return false }
+            // Compute badge rect directly in tile coordinates (immune to ancestor CALayer transform)
+            let badgeRect = CGRect(
+                x: self.jiggleContainer.frame.origin.x + self.deleteBadgeLayer.frame.origin.x,
+                y: self.jiggleContainer.frame.origin.y + self.deleteBadgeLayer.frame.origin.y,
+                width: self.deleteBadgeLayer.frame.width,
+                height: self.deleteBadgeLayer.frame.height
+            )
+            let expanded = badgeRect.insetBy(dx: -12, dy: -12)
+            return expanded.contains(point)
+        }
+    }
+
+    init(item: LaunchpadItem, frame: NSRect = .zero) {
+        self.item = item
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.masksToBounds = false
+        setupLayers()
+        configure(with: item)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override var isFlipped: Bool { false }
+
+    private func setupLayers() {
+        contentLayer.masksToBounds = false
+        layer?.addSublayer(contentLayer)
+
+        mergeRingLayer.backgroundColor = NSColor(calibratedWhite: 1.0, alpha: 0.22).cgColor
+        mergeRingLayer.borderColor = NSColor(calibratedWhite: 1.0, alpha: 0.65).cgColor
+        mergeRingLayer.borderWidth = 1.5
+        mergeRingLayer.cornerCurve = .continuous
+        mergeRingLayer.opacity = 0.0
+        contentLayer.addSublayer(mergeRingLayer)
+
+        focusRingLayer.backgroundColor = NSColor(calibratedWhite: 1.0, alpha: 0.14).cgColor
+        focusRingLayer.borderColor = NSColor(calibratedWhite: 1.0, alpha: 0.72).cgColor
+        focusRingLayer.borderWidth = 1.75
+        focusRingLayer.cornerCurve = .continuous
+        focusRingLayer.opacity = 0.0
+        contentLayer.addSublayer(focusRingLayer)
+
+        // Jiggle container holds icon + folder preview + delete badge so they wobble seamlessly as one unit
+        jiggleContainer.masksToBounds = false
+        contentLayer.addSublayer(jiggleContainer)
+
+        iconLayer.contentsGravity = .resizeAspect
+        iconLayer.masksToBounds = false
+        iconLayer.shadowColor = NSColor.black.cgColor
+        iconLayer.shadowOpacity = 0.26
+        iconLayer.shadowRadius = 7
+        iconLayer.shadowOffset = CGSize(width: 0, height: -4)
+        jiggleContainer.addSublayer(iconLayer)
+
+        folderPreviewLayer.isHidden = true
+        jiggleContainer.addSublayer(folderPreviewLayer)
+
+        // Crisp circular delete badge with geometrically centered vector ×
+        deleteBadgeLayer.backgroundColor = NSColor(calibratedWhite: 0.90, alpha: 0.96).cgColor
+        deleteBadgeLayer.borderColor = NSColor(calibratedWhite: 1.0, alpha: 0.55).cgColor
+        deleteBadgeLayer.borderWidth = 0.75
+        deleteBadgeLayer.masksToBounds = false
+        deleteBadgeLayer.shadowColor = NSColor.black.cgColor
+        deleteBadgeLayer.shadowOpacity = 0.36
+        deleteBadgeLayer.shadowRadius = 4
+        deleteBadgeLayer.shadowOffset = CGSize(width: 0, height: -1.5)
+        deleteBadgeLayer.opacity = 0.0
+        jiggleContainer.addSublayer(deleteBadgeLayer)
+
+        deleteCrossLayer.fillColor = nil
+        deleteCrossLayer.strokeColor = NSColor(calibratedWhite: 0.14, alpha: 0.92).cgColor
+        deleteCrossLayer.lineWidth = 2.0
+        deleteCrossLayer.lineCap = .round
+        deleteCrossLayer.contentsScale = NSScreen.main?.backingScaleFactor ?? 2.0
+        deleteBadgeLayer.addSublayer(deleteCrossLayer)
+
+        labelLayer.font = NSFont.systemFont(ofSize: 13, weight: .regular)
+        labelLayer.fontSize = 13
+        labelLayer.foregroundColor = NSColor(calibratedWhite: 1.0, alpha: 0.96).cgColor
+        labelLayer.alignmentMode = .center
+        labelLayer.truncationMode = .end
+        labelLayer.isWrapped = false
+        labelLayer.contentsScale = NSScreen.main?.backingScaleFactor ?? 2.0
+        labelLayer.shadowColor = NSColor.black.cgColor
+        labelLayer.shadowOpacity = 0.62
+        labelLayer.shadowRadius = 2.5
+        labelLayer.shadowOffset = CGSize(width: 0, height: -1)
+        contentLayer.addSublayer(labelLayer)
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
+        labelLayer.contentsScale = scale
+        deleteCrossLayer.contentsScale = scale
+    }
+
+    override func layout() {
+        super.layout()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+
+        contentLayer.frame = bounds
+        let availableHeight = max(bounds.height - 28, 44)
+        iconSize = min(bounds.width * 0.72, availableHeight * 0.88, 108)
+        let iconX = (bounds.width - iconSize) / 2.0
+        let labelHeight: CGFloat = 20
+        let totalBlockHeight = iconSize + 7 + labelHeight
+        let blockBottom = (bounds.height - totalBlockHeight) / 2.0
+        let iconY = blockBottom + labelHeight + 7
+        let iconFrame = CGRect(x: iconX, y: iconY, width: iconSize, height: iconSize)
+
+        jiggleContainer.frame = iconFrame
+        iconLayer.frame = jiggleContainer.bounds
+        folderPreviewLayer.frame = jiggleContainer.bounds
+
+        let mergePad = iconSize * 0.12
+        let mergeFrame = iconFrame.insetBy(dx: -mergePad, dy: -mergePad)
+        mergeRingLayer.frame = mergeFrame
+        mergeRingLayer.cornerRadius = mergeFrame.width * 0.25
+
+        let focusFrame = iconFrame.insetBy(dx: -7, dy: -7)
+        focusRingLayer.frame = focusFrame
+        focusRingLayer.cornerRadius = focusFrame.width * 0.24
+
+        labelLayer.frame = CGRect(x: 2, y: blockBottom, width: bounds.width - 4, height: labelHeight)
+
+        // Position delete badge at top-left corner of the icon & draw geometrically centered ×
+        let badgeSize: CGFloat = 24
+        deleteBadgeLayer.frame = CGRect(x: -6, y: iconSize - badgeSize + 6, width: badgeSize, height: badgeSize)
+        deleteBadgeLayer.cornerRadius = badgeSize / 2.0
+        deleteBadgeLayer.shadowPath = CGPath(ellipseIn: deleteBadgeLayer.bounds, transform: nil)
+
+        deleteCrossLayer.frame = deleteBadgeLayer.bounds
+        let center = badgeSize / 2.0
+        let arm: CGFloat = 4.2
+        let path = CGMutablePath()
+        path.move(to: CGPoint(x: center - arm, y: center - arm))
+        path.addLine(to: CGPoint(x: center + arm, y: center + arm))
+        path.move(to: CGPoint(x: center + arm, y: center - arm))
+        path.addLine(to: CGPoint(x: center - arm, y: center + arm))
+        deleteCrossLayer.path = path
+
+        let fontSize = max(11.5, min(13.5, iconSize * 0.135))
+        labelLayer.fontSize = fontSize
+        labelLayer.font = NSFont.systemFont(ofSize: fontSize, weight: .regular)
+
+        CATransaction.commit()
+    }
+
+    func configure(with item: LaunchpadItem) {
+        self.item = item
+        labelLayer.string = item.displayName
+
+        switch item {
+        case .app(let app):
+            iconLayer.isHidden = false
+            folderPreviewLayer.isHidden = true
+            let cache = IconCache.shared
+            if let cached = cache.cachedIcon(for: app.path, size: 256) {
+                iconLayer.contents = cached
+            } else {
+                iconLayer.contents = nil
+                let expectedID = item.id
+                cache.loadIconAsync(for: app.path, size: 256) { [weak self] image in
+                    guard let self, self.item.id == expectedID else { return }
+                    self.iconLayer.contents = image
+                }
+            }
+        case .folder(let folder):
+            iconLayer.isHidden = true
+            folderPreviewLayer.isHidden = false
+            folderPreviewLayer.update(with: folder.apps, iconCache: .shared)
+        }
+
+        updateDeleteBadgeVisibility(animated: false)
+    }
+
+    func setPressed(_ pressed: Bool) {
+        let targetScale: CGFloat = pressed ? 0.92 : 1.0
+        CATransaction.begin()
+        CATransaction.setAnimationDuration(0.11)
+        CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeOut))
+        contentLayer.transform = CATransform3DMakeScale(targetScale, targetScale, 1.0)
+        CATransaction.commit()
+    }
+
+    func setLifted(_ lifted: Bool) {
+        let scale: CGFloat = lifted ? 1.12 : 1.0
+        let anim = CABasicAnimation(keyPath: "transform.scale")
+        anim.fromValue = (contentLayer.presentation()?.value(forKeyPath: "transform.scale") as? CGFloat) ?? 1.0
+        anim.toValue = scale
+        anim.duration = 0.16
+        anim.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.9, 0.25, 1.0)
+        contentLayer.add(anim, forKey: "liftScale")
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        contentLayer.transform = CATransform3DMakeScale(scale, scale, 1.0)
+        iconLayer.shadowOpacity = lifted ? 0.44 : 0.26
+        iconLayer.shadowRadius = lifted ? 16 : 7
+        CATransaction.commit()
+    }
+
+    func playLaunchPulse() {
+        let pulse = CAKeyframeAnimation(keyPath: "transform.scale")
+        pulse.values = [1.0, 1.18, 1.08]
+        pulse.keyTimes = [0.0, 0.45, 1.0]
+        pulse.duration = 0.24
+        pulse.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        contentLayer.add(pulse, forKey: "launchPulse")
+
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = 1.0
+        fade.toValue = 0.0
+        fade.duration = 0.22
+        fade.fillMode = .forwards
+        fade.isRemovedOnCompletion = false
+        contentLayer.add(fade, forKey: "launchFade")
+    }
+
+    func setMergeTarget(_ active: Bool) {
+        guard isMergeTarget != active else { return }
+        isMergeTarget = active
+
+        let opacityTarget: Float = active ? 1.0 : 0.0
+        let scaleTarget: CGFloat = active ? 1.08 : 0.92
+
+        let fadeAnim = CABasicAnimation(keyPath: "opacity")
+        fadeAnim.fromValue = mergeRingLayer.presentation()?.opacity ?? mergeRingLayer.opacity
+        fadeAnim.toValue = opacityTarget
+        fadeAnim.duration = 0.18
+        mergeRingLayer.add(fadeAnim, forKey: "mergeFade")
+
+        let scaleAnim = CABasicAnimation(keyPath: "transform.scale")
+        scaleAnim.fromValue = active ? 0.88 : 1.08
+        scaleAnim.toValue = scaleTarget
+        scaleAnim.duration = 0.22
+        scaleAnim.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 1.15, 0.3, 1.0)
+        mergeRingLayer.add(scaleAnim, forKey: "mergeScale")
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        mergeRingLayer.opacity = opacityTarget
+        mergeRingLayer.transform = CATransform3DMakeScale(scaleTarget, scaleTarget, 1.0)
+        CATransaction.commit()
+    }
+
+    func setKeyboardFocused(_ focused: Bool) {
+        guard isKeyboardFocused != focused else { return }
+        isKeyboardFocused = focused
+
+        let target: Float = focused ? 1.0 : 0.0
+        let anim = CABasicAnimation(keyPath: "opacity")
+        anim.fromValue = focusRingLayer.presentation()?.opacity ?? focusRingLayer.opacity
+        anim.toValue = target
+        anim.duration = 0.14
+        focusRingLayer.add(anim, forKey: "focusFade")
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        focusRingLayer.opacity = target
+        CATransaction.commit()
+    }
+
+    func setJiggling(_ jiggling: Bool) {
+        guard isJiggling != jiggling else { return }
+        isJiggling = jiggling
+        updateDeleteBadgeVisibility(animated: true)
+
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            return
+        }
+
+        if jiggling {
+            let phaseOffset = Double.random(in: 0.0...0.26)
+            let rotDuration = 0.125 + Double.random(in: -0.012...0.012)
+            let maxAngle: CGFloat = 0.032 // ~1.83 degrees, identical to Apple's gentle wobble
+
+            // Smooth sinusoidal ease-in-out autoreversing wobble (zero sharp snapping at peaks!)
+            let rotation = CABasicAnimation(keyPath: "transform.rotation.z")
+            rotation.fromValue = -maxAngle
+            rotation.toValue = maxAngle
+            rotation.duration = rotDuration
+            rotation.autoreverses = true
+            rotation.repeatCount = .infinity
+            rotation.timeOffset = phaseOffset
+            rotation.timingFunction = CAMediaTimingFunction(controlPoints: 0.37, 0.0, 0.63, 1.0)
+
+            let drift = CABasicAnimation(keyPath: "transform.translation.y")
+            drift.fromValue = -0.75
+            drift.toValue = 0.75
+            drift.duration = 0.155 + Double.random(in: -0.015...0.015)
+            drift.autoreverses = true
+            drift.repeatCount = .infinity
+            drift.timeOffset = phaseOffset * 0.65
+            drift.timingFunction = CAMediaTimingFunction(controlPoints: 0.37, 0.0, 0.63, 1.0)
+
+            jiggleContainer.add(rotation, forKey: "jiggleRotation")
+            jiggleContainer.add(drift, forKey: "jiggleBounce")
+        } else {
+            // Smoothly settle back to upright instead of snapping
+            let currentAngle = (jiggleContainer.presentation()?.value(forKeyPath: "transform.rotation.z") as? CGFloat) ?? 0
+            let currentY = (jiggleContainer.presentation()?.value(forKeyPath: "transform.translation.y") as? CGFloat) ?? 0
+            jiggleContainer.removeAnimation(forKey: "jiggleRotation")
+            jiggleContainer.removeAnimation(forKey: "jiggleBounce")
+
+            let settleRot = CABasicAnimation(keyPath: "transform.rotation.z")
+            settleRot.fromValue = currentAngle
+            settleRot.toValue = 0
+            settleRot.duration = 0.16
+            settleRot.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            jiggleContainer.add(settleRot, forKey: "settleRot")
+
+            let settleY = CABasicAnimation(keyPath: "transform.translation.y")
+            settleY.fromValue = currentY
+            settleY.toValue = 0
+            settleY.duration = 0.16
+            settleY.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            jiggleContainer.add(settleY, forKey: "settleY")
+        }
+    }
+
+    func updateDeleteBadgeVisibility(animated: Bool) {
+        let shouldShow: Bool
+        if isJiggling, case .app(let app) = item {
+            shouldShow = app.isRemovable
+        } else {
+            shouldShow = false
+        }
+
+        let target: Float = shouldShow ? 1.0 : 0.0
+        if animated {
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = deleteBadgeLayer.presentation()?.opacity ?? deleteBadgeLayer.opacity
+            fade.toValue = target
+            fade.duration = 0.16
+            deleteBadgeLayer.add(fade, forKey: "badgeFade")
+
+            let pop = CABasicAnimation(keyPath: "transform.scale")
+            pop.fromValue = shouldShow ? 0.55 : 1.0
+            pop.toValue = shouldShow ? 1.0 : 0.65
+            pop.duration = 0.18
+            pop.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 1.2, 0.3, 1.0)
+            deleteBadgeLayer.add(pop, forKey: "badgeScale")
+        }
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        deleteBadgeLayer.opacity = target
+        CATransaction.commit()
+    }
+
+    func resetTransientVisuals() {
+        contentLayer.removeAnimation(forKey: "launchPulse")
+        contentLayer.removeAnimation(forKey: "launchFade")
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        contentLayer.opacity = 1.0
+        contentLayer.transform = CATransform3DIdentity
+        CATransaction.commit()
+        setMergeTarget(false)
+    }
+
+    func hitTestIconFrame() -> CGRect {
+        let localIcon = jiggleContainer.frame
+        return CGRect(
+            x: frame.origin.x + localIcon.origin.x,
+            y: frame.origin.y + localIcon.origin.y,
+            width: localIcon.width,
+            height: localIcon.height
+        )
+    }
+
+    /// Tighter hit rect covering the icon + label (+4pt margin) so gaps between grid cells act as free empty space.
+    func hitTestContentFrame() -> CGRect {
+        let iconRect = jiggleContainer.frame
+        let labelRect = labelLayer.frame
+        let union = iconRect.union(labelRect).insetBy(dx: -4, dy: -3)
+        let clamped = union.intersection(bounds)
+        return CGRect(
+            x: frame.origin.x + clamped.origin.x,
+            y: frame.origin.y + clamped.origin.y,
+            width: clamped.width,
+            height: clamped.height
+        )
+    }
+
+    func setLightweightShadows(_ lightweight: Bool) {
+        iconLayer.shadowOpacity = lightweight ? 0.0 : 0.26
+    }
+}
