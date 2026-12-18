@@ -15,6 +15,14 @@ A native, zero-dependency **Swift + AppKit + Core Animation + Core Image** recre
 
 ---
 
+## Screenshots
+
+| App Grid | Clipboard History |
+| :---: | :---: |
+| ![OldPad App Grid](docs/screenshots/launchpad.png) | ![OldPad Clipboard History](docs/screenshots/clipboard.png) |
+
+---
+
 ## Highlights
 
 - **Razor-Sharp 120Hz Page Sliding** — All tiles sit inside a single GPU-composited `trackView` animated solely via `transform.translation.x` with a critically damped `CASpringAnimation` (`stiffness: 230, damping: 28`), rubber-band overscroll at the edges, and 1:1 two-finger trackpad tracking.
