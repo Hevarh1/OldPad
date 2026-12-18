@@ -174,6 +174,25 @@ final class GridCanvasView: NSView {
         syncJiggleToVisiblePage()
     }
 
+    func refreshIcons() {
+        for tile in tileViewsByID.values {
+            tile.refreshIcon()
+        }
+        layoutPages(animated: false)
+    }
+
+    func updateBadges() {
+        for tile in tileViewsByID.values {
+            tile.updateNotificationBadge()
+        }
+    }
+
+    func setClockTicking(_ ticking: Bool) {
+        for tile in tileViewsByID.values {
+            tile.setClockTicking(ticking)
+        }
+    }
+
     private func syncJiggleToVisiblePage() {
         let shouldJiggle = isJiggling && !isSearchMode
         let visibleIDs: Set<String>

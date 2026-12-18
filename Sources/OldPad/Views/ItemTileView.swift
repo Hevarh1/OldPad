@@ -9,8 +9,11 @@ final class ItemTileView: NSView {
     private let mergeRingLayer = CALayer()
     private let focusRingLayer = CALayer()
     private let iconLayer = CALayer()
+    private let liveClockLayer = LiveClockIconLayer()
     private let folderPreviewLayer = FolderPreviewLayer()
     private let labelLayer = CATextLayer()
+    private let notificationBadgeLayer = CALayer()
+    private let notificationBadgeText = CATextLayer()
     private let deleteBadgeLayer = CALayer()
     private let deleteCrossLayer = CAShapeLayer()
 
@@ -80,6 +83,25 @@ final class ItemTileView: NSView {
         folderPreviewLayer.isHidden = true
         jiggleContainer.addSublayer(folderPreviewLayer)
 
+        liveClockLayer.isHidden = true
+        jiggleContainer.addSublayer(liveClockLayer)
+
+        // Red notification badge pill at top-right of icon
+        notificationBadgeLayer.backgroundColor = NSColor(calibratedRed: 1.0, green: 0.23, blue: 0.19, alpha: 1.0).cgColor
+        notificationBadgeLayer.shadowColor = NSColor.black.cgColor
+        notificationBadgeLayer.shadowOpacity = 0.32
+        notificationBadgeLayer.shadowRadius = 4
+        notificationBadgeLayer.shadowOffset = CGSize(width: 0, height: -1.5)
+        notificationBadgeLayer.isHidden = true
+        jiggleContainer.addSublayer(notificationBadgeLayer)
+
+        notificationBadgeText.font = NSFont.systemFont(ofSize: 12, weight: .semibold)
+        notificationBadgeText.fontSize = 12
+        notificationBadgeText.foregroundColor = NSColor.white.cgColor
+        notificationBadgeText.alignmentMode = .center
+        notificationBadgeText.contentsScale = NSScreen.main?.backingScaleFactor ?? 2.0
+        notificationBadgeLayer.addSublayer(notificationBadgeText)
+
         // Crisp circular delete badge with geometrically centered vector ×
         deleteBadgeLayer.backgroundColor = NSColor(calibratedWhite: 0.90, alpha: 0.96).cgColor
         deleteBadgeLayer.borderColor = NSColor(calibratedWhite: 1.0, alpha: 0.55).cgColor
@@ -121,6 +143,7 @@ final class ItemTileView: NSView {
         let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
         labelLayer.contentsScale = scale
         labelLayer.rasterizationScale = scale
+        notificationBadgeText.contentsScale = scale
         deleteCrossLayer.contentsScale = scale
     }
 
@@ -130,18 +153,24 @@ final class ItemTileView: NSView {
         CATransaction.setDisableActions(true)
 
         contentLayer.frame = bounds
-        let availableHeight = max(bounds.height - 28, 44)
-        iconSize = min(bounds.width * 0.72, availableHeight * 0.88, 108)
+        let showLabels = AppSettings.shared.showAppLabels
+        let labelHeight: CGFloat = showLabels ? 20 : 0
+        let labelGap: CGFloat = showLabels ? 7 : 0
+        let availableHeight = max(bounds.height - (showLabels ? 28 : 10), 44)
+        let widthFactor: CGFloat = showLabels ? 0.72 : 0.78
+        let maxIcon: CGFloat = showLabels ? 108 : 120
+        iconSize = min(bounds.width * widthFactor, availableHeight * 0.90, maxIcon)
         let iconX = (bounds.width - iconSize) / 2.0
-        let labelHeight: CGFloat = 20
-        let totalBlockHeight = iconSize + 7 + labelHeight
+        let totalBlockHeight = iconSize + labelGap + labelHeight
         let blockBottom = (bounds.height - totalBlockHeight) / 2.0
-        let iconY = blockBottom + labelHeight + 7
+        let iconY = blockBottom + labelHeight + labelGap
         let iconFrame = CGRect(x: iconX, y: iconY, width: iconSize, height: iconSize)
 
         jiggleContainer.frame = iconFrame
         iconLayer.frame = jiggleContainer.bounds
+        liveClockLayer.frame = jiggleContainer.bounds
         folderPreviewLayer.frame = jiggleContainer.bounds
+        layoutNotificationBadge()
 
         let mergePad = iconSize * 0.12
         let mergeFrame = iconFrame.insetBy(dx: -mergePad, dy: -mergePad)
@@ -152,6 +181,7 @@ final class ItemTileView: NSView {
         focusRingLayer.frame = focusFrame
         focusRingLayer.cornerRadius = focusFrame.width * 0.24
 
+        labelLayer.isHidden = !showLabels
         labelLayer.frame = CGRect(x: 2, y: blockBottom, width: bounds.width - 4, height: labelHeight)
 
         // Position delete badge at top-left corner of the icon & draw geometrically centered ×
@@ -183,26 +213,96 @@ final class ItemTileView: NSView {
 
         switch item {
         case .app(let app):
-            iconLayer.isHidden = false
             folderPreviewLayer.isHidden = true
-            let cache = IconCache.shared
-            if let cached = cache.cachedIcon(for: app.path, size: 160) {
-                iconLayer.contents = cached
+            let useLiveClock = (app.bundleID == "com.apple.clock") && LiveClockIconLayer.hasNativeDial
+            iconLayer.isHidden = useLiveClock
+            liveClockLayer.isHidden = !useLiveClock
+            if useLiveClock {
+                liveClockLayer.startTicking()
             } else {
-                iconLayer.contents = nil
-                let expectedID = item.id
-                cache.loadIconAsync(for: app.path, size: 160) { [weak self] image in
-                    guard let self, self.item.id == expectedID else { return }
-                    self.iconLayer.contents = image
+                liveClockLayer.stopTicking()
+                let cache = IconCache.shared
+                if let cached = cache.cachedIcon(for: app.path, size: 160) {
+                    iconLayer.contents = cached
+                } else {
+                    iconLayer.contents = nil
+                    let expectedID = item.id
+                    cache.loadIconAsync(for: app.path, size: 160) { [weak self] image in
+                        guard let self, self.item.id == expectedID else { return }
+                        self.iconLayer.contents = image
+                    }
                 }
             }
         case .folder(let folder):
             iconLayer.isHidden = true
+            liveClockLayer.isHidden = true
+            liveClockLayer.stopTicking()
             folderPreviewLayer.isHidden = false
             folderPreviewLayer.update(with: folder.apps, iconCache: .shared)
         }
 
+        labelLayer.isHidden = !AppSettings.shared.showAppLabels
+        updateNotificationBadge()
         updateDeleteBadgeVisibility(animated: false)
+    }
+
+    func refreshIcon() {
+        configure(with: item)
+        needsLayout = true
+    }
+
+    func setClockTicking(_ ticking: Bool) {
+        if case .app(let app) = item, app.bundleID == "com.apple.clock", LiveClockIconLayer.hasNativeDial {
+            if ticking {
+                liveClockLayer.startTicking()
+            } else {
+                liveClockLayer.stopTicking()
+            }
+        }
+    }
+
+    func updateNotificationBadge() {
+        let badgeString: String?
+        switch item {
+        case .app(let app):
+            badgeString = BadgeService.shared.badge(for: app.bundleID)
+        case .folder(let folder):
+            let total = BadgeService.shared.totalBadgeCount(for: folder.apps)
+            badgeString = total > 0 ? "\(total)" : nil
+        }
+
+        guard let text = badgeString, !text.isEmpty else {
+            notificationBadgeLayer.isHidden = true
+            return
+        }
+
+        notificationBadgeText.string = text
+        notificationBadgeLayer.isHidden = false
+        layoutNotificationBadge()
+    }
+
+    private func layoutNotificationBadge() {
+        guard !notificationBadgeLayer.isHidden else { return }
+        let text = (notificationBadgeText.string as? String) ?? ""
+        let badgeHeight = max(20, min(26, iconSize * 0.24))
+        let fontSize = round(badgeHeight * 0.56)
+        let font = NSFont.systemFont(ofSize: fontSize, weight: .semibold)
+        notificationBadgeText.font = font
+        notificationBadgeText.fontSize = fontSize
+
+        let textWidth = (text as NSString).size(withAttributes: [.font: font]).width
+        let badgeWidth = max(badgeHeight, ceil(textWidth) + badgeHeight * 0.58)
+        let x = iconSize - badgeWidth + 6
+        let y = iconSize - badgeHeight + 6
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        notificationBadgeLayer.frame = CGRect(x: x, y: y, width: badgeWidth, height: badgeHeight)
+        notificationBadgeLayer.cornerRadius = badgeHeight / 2.0
+        notificationBadgeLayer.shadowPath = CGPath(roundedRect: notificationBadgeLayer.bounds, cornerWidth: badgeHeight / 2.0, cornerHeight: badgeHeight / 2.0, transform: nil)
+        let textH = fontSize * 1.2
+        notificationBadgeText.frame = CGRect(x: 0, y: (badgeHeight - textH) / 2.0 - 0.5, width: badgeWidth, height: textH)
+        CATransaction.commit()
     }
 
     func setPressed(_ pressed: Bool) {

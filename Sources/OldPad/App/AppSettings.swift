@@ -88,6 +88,8 @@ final class AppSettings {
         case grid
         case triggers
         case appearance
+        case icons
+        case badges
         case menuBar
         case all
     }
@@ -99,6 +101,8 @@ final class AppSettings {
         static let hotCorner = "trigger.hotCorner"
         static let blurRadius = "appearance.blurRadius"
         static let backdropDim = "appearance.backdropDim"
+        static let showAppLabels = "appearance.showAppLabels"
+        static let showNotificationBadges = "appearance.showNotificationBadges"
         static let showMenuBarIcon = "general.showMenuBarIcon"
         static let pinchGestureEnabled = "trigger.pinchGestureEnabled"
     }
@@ -182,6 +186,28 @@ final class AppSettings {
         set {
             defaults.set(newValue, forKey: Keys.backdropDim)
             notify(.appearance)
+        }
+    }
+
+    var showAppLabels: Bool {
+        get {
+            if defaults.object(forKey: Keys.showAppLabels) == nil { return true }
+            return defaults.bool(forKey: Keys.showAppLabels)
+        }
+        set {
+            defaults.set(newValue, forKey: Keys.showAppLabels)
+            notify(.icons)
+        }
+    }
+
+    var showNotificationBadges: Bool {
+        get {
+            if defaults.object(forKey: Keys.showNotificationBadges) == nil { return true }
+            return defaults.bool(forKey: Keys.showNotificationBadges)
+        }
+        set {
+            defaults.set(newValue, forKey: Keys.showNotificationBadges)
+            notify(.badges)
         }
     }
 

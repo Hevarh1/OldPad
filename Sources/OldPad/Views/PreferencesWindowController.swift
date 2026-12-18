@@ -7,6 +7,8 @@ final class PreferencesWindowController: NSWindowController {
 
     private let appIconView = NSImageView()
     private let gridPopup = NSPopUpButton()
+    private let showLabelsSwitch = NSSwitch()
+    private let showBadgesSwitch = NSSwitch()
     private let hotkeyPopup = NSPopUpButton()
     private let hotkeyStatusLabel = NSTextField(labelWithString: "")
     private let hotCornerPopup = NSPopUpButton()
@@ -20,7 +22,7 @@ final class PreferencesWindowController: NSWindowController {
 
     convenience init() {
         let win = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 492, height: 616),
+            contentRect: NSRect(x: 0, y: 0, width: 492, height: 704),
             styleMask: [.titled, .closable, .fullSizeContentView],
             backing: .buffered,
             defer: false
@@ -137,6 +139,14 @@ final class PreferencesWindowController: NSWindowController {
         gridPopup.target = self
         gridPopup.action = #selector(gridChanged)
 
+        showLabelsSwitch.controlSize = .small
+        showLabelsSwitch.target = self
+        showLabelsSwitch.action = #selector(showLabelsToggled)
+
+        showBadgesSwitch.controlSize = .small
+        showBadgesSwitch.target = self
+        showBadgesSwitch.action = #selector(showBadgesToggled)
+
         blurSlider.target = self
         blurSlider.action = #selector(blurChanged)
         blurSlider.isContinuous = false
@@ -154,6 +164,20 @@ final class PreferencesWindowController: NSWindowController {
                 title: "Grid Size",
                 subtitle: "Number of apps per page",
                 control: gridPopup
+            ),
+            makeCardRow(
+                symbol: "textformat",
+                color: .systemBlue,
+                title: "Show App Labels",
+                subtitle: "Hide for an iPhone-style icons-only grid",
+                control: showLabelsSwitch
+            ),
+            makeCardRow(
+                symbol: "app.badge",
+                color: .systemRed,
+                title: "Notification Badges",
+                subtitle: "Live Dock badge counts (uses Accessibility)",
+                control: showBadgesSwitch
             ),
             makeCardRow(
                 symbol: "aqi.medium",
@@ -368,6 +392,8 @@ final class PreferencesWindowController: NSWindowController {
         if let idx = GridPreset.all.firstIndex(of: currentGrid) {
             gridPopup.selectItem(at: idx)
         }
+        showLabelsSwitch.state = settings.showAppLabels ? .on : .off
+        showBadgesSwitch.state = settings.showNotificationBadges ? .on : .off
         if let idx = HotKeyPreset.allCases.firstIndex(of: settings.hotKeyPreset) {
             hotkeyPopup.selectItem(at: idx)
         }
@@ -398,6 +424,18 @@ final class PreferencesWindowController: NSWindowController {
         guard GridPreset.all.indices.contains(idx) else { return }
         let preset = GridPreset.all[idx]
         settings.setGrid(columns: preset.columns, rows: preset.rows)
+    }
+
+    @objc private func showLabelsToggled() {
+        settings.showAppLabels = (showLabelsSwitch.state == .on)
+    }
+
+    @objc private func showBadgesToggled() {
+        let enabled = (showBadgesSwitch.state == .on)
+        settings.showNotificationBadges = enabled
+        if enabled {
+            BadgeService.shared.requestAccessibilityPermissionIfNeeded()
+        }
     }
 
     @objc private func hotkeyChanged() {

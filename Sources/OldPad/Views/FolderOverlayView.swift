@@ -22,7 +22,7 @@ final class FolderOverlayView: NSView, NSTextFieldDelegate {
     private var wheelAccumulator: CGFloat = 0
     private var wheelFlipCooldown = false
     private var lastAnchorRect: NSRect?
-    private let folderColumns = 5
+    private let folderColumns = 3
     private let folderRows = 3
     private var itemsPerPage: Int { folderColumns * folderRows }
 
@@ -150,20 +150,23 @@ final class FolderOverlayView: NSView, NSTextFieldDelegate {
         CATransaction.setDisableActions(true)
         panelContainer.frame = bounds
 
-        let panelWidth = min(bounds.width * 0.78, 920)
-        let panelHeight = min(bounds.height * 0.56, 480)
+        let panelSide = min(bounds.width * 0.56, bounds.height * 0.60, 520)
+        let panelWidth = panelSide
+        let panelHeight = panelSide
         let panelX = (bounds.width - panelWidth) / 2.0
-        let panelY = (bounds.height - panelHeight) / 2.0 - 24
+        let panelY = (bounds.height - panelHeight) / 2.0 - 20
 
         panelView.frame = NSRect(x: panelX, y: panelY, width: panelWidth, height: panelHeight)
         panelShadowLayer.frame = panelView.frame
-        panelShadowLayer.shadowPath = CGPath(roundedRect: panelShadowLayer.bounds, cornerWidth: 30, cornerHeight: 30, transform: nil)
+        panelShadowLayer.shadowPath = CGPath(roundedRect: panelShadowLayer.bounds, cornerWidth: 36, cornerHeight: 36, transform: nil)
+        panelView.layer?.cornerRadius = 36
+        borderLayer.cornerRadius = 36
         sheenLayer.frame = panelView.bounds
         borderLayer.frame = panelView.bounds
-        contentContainer.frame = NSRect(x: 28, y: 34, width: panelWidth - 56, height: panelHeight - 60)
+        contentContainer.frame = NSRect(x: 26, y: 34, width: panelWidth - 52, height: panelHeight - 60)
         trackView.frame = contentContainer.bounds
         pageIndicator.frame = NSRect(x: 0, y: 8, width: panelWidth, height: 22)
-        titleField.frame = NSRect(x: panelX, y: panelY + panelHeight + 24, width: panelWidth, height: 42)
+        titleField.frame = NSRect(x: panelX - 60, y: panelY + panelHeight + 22, width: panelWidth + 120, height: 42)
         CATransaction.commit()
 
         layoutTiles(animated: false)
@@ -320,6 +323,25 @@ final class FolderOverlayView: NSView, NSTextFieldDelegate {
         isJiggling = jiggling
         for tile in tiles {
             tile.setJiggling(jiggling)
+        }
+    }
+
+    func refreshIcons() {
+        for tile in tiles {
+            tile.refreshIcon()
+        }
+        layoutTiles(animated: false)
+    }
+
+    func updateBadges() {
+        for tile in tiles {
+            tile.updateNotificationBadge()
+        }
+    }
+
+    func setClockTicking(_ ticking: Bool) {
+        for tile in tiles {
+            tile.setClockTicking(ticking)
         }
     }
 

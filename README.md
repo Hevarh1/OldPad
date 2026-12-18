@@ -30,7 +30,10 @@ A native, zero-dependency **Swift + AppKit + Core Animation + Core Image** recre
 - **Live Behind-Window Blur & Dim** — Blurs your actual desktop and open windows in real time via `NSVisualEffectView` with adjustable blur intensity and backdrop dim (default 90%), automatically pausing blur work when hidden.
 - **Clipboard History Panel** — Built-in searchable clipboard history overlay with low-power coalesced polling (`2s` interval, `1s` tolerance) and instant refresh on open.
 - **Authentic Centered Zoom & Folder Transitions** — Open/close transitions zoom from the exact center of the screen; folders expand smoothly out of the clicked folder icon's position and shrink right back into it with a critically damped spring (`stiffness: 280, damping: 28`).
-- **Classic Folders with Seamless Drag-Out** — Hover one app over another to show the glowing merge ring (with debounced reflow so icons don't jump away while aiming). Open folders display a dark frosted **5×3** shelf with inline editable title, internal pagination, drag-out handoff (your cursor keeps holding the icon as the folder collapses), and auto-dissolve when down to one app.
+- **Classic Folders with Seamless Drag-Out** — Hover one app over another to show the glowing merge ring (with debounced reflow so icons don't jump away while aiming). Open folders display an iPhone-style square dark frosted **3×3** grid (9 apps per page, matching the 3×3 closed preview) with inline editable title, internal pagination, drag-out handoff (your cursor keeps holding the icon as the folder collapses), and auto-dissolve when down to one app.
+- **Native Live Clock Icon** — Reads Apple's actual `ClockFace`, `HourHand`, and `MinuteHand` artwork directly from `ClockDockTile.docktileplugin`'s `Assets.car` (matching system Dark/Light appearance) and updates the hour and minute hands live while OldPad is open.
+- **Full Dock-Parity Notification Badges** — Displays live red badge pills on apps and combined totals on folders by reading Dock `AXStatusLabel` values (with optional Accessibility permission) merged with `lsappinfo` for running non-Dock apps, polled every 2 seconds only while visible and toggleable in Preferences.
+- **Icons-Only Mode & System Icon Sync** — Toggle **Show App Labels** off in Preferences for an iPhone-style centered icons-only grid. `IconCache` automatically tracks macOS's `AppleIconAppearanceTheme` / `AppleInterfaceStyle` and reloads native icons when you change system Appearance settings.
 - **Smooth Jiggle Mode & Safe Uninstall** — Hold **`Option` (`⌥`)** or long-press any icon for a sinusoidal ease-in-out wobble with a geometrically centered vector `×` badge on removable user apps. Clicking `×` opens a centered **Liquid Glass confirmation card** and moves safely to Trash via `NSWorkspace.shared.recycle`.
 - **Smart Live Search with Instant Launch** — Start typing anywhere to filter all apps (including those inside folders) with prefix, word-boundary, initials, and fuzzy subsequence ranking. The first match is auto-selected so pressing **`Return`** opens it immediately, and standard Edit shortcuts (`⌘C`, `⌘V`, `⌘X`, `⌘A`, `⌘Z`) work across all search and text fields.
 - **Ultra-Low Resource Footprint** — Unified `160px` shared icon cache (capped at `12 MB`, `autoreleasepool` on decode, first-page-only prewarming), rasterized labels with no per-frame dynamic icon shadow blurs, zero-allocation fast path for 1–2 finger trackpad touches, and idle memory trimming (`malloc_zone_pressure_relief`) 15 seconds after hiding (~75 MB physical footprint, `0.0%` idle CPU).
@@ -112,7 +115,8 @@ OldPad/
     ├── Services/
     │   ├── AppScanner.swift              # System & user application discovery
     │   ├── AppDirectoryWatcher.swift     # Live filesystem change monitoring
-    │   ├── IconCache.swift               # Async Retina CGImage icon cache
+    │   ├── IconCache.swift               # Async Retina CGImage icon cache (auto-syncs with macOS icon theme)
+    │   ├── BadgeService.swift            # Live Dock AXStatusLabel + lsappinfo notification badge reader
     │   ├── LayoutStore.swift             # Atomic JSON persistence & reconciliation
     │   ├── WallpaperService.swift        # Core Image Gaussian blur + vignette pipeline
     │   ├── HotKeyManager.swift           # Carbon RegisterEventHotKey (no Accessibility prompt)
@@ -125,9 +129,10 @@ OldPad/
         ├── BackdropView.swift            # Wallpaper backdrop + folder dim layer
         ├── SearchBarView.swift           # Centered NSGlassEffectView "App Library" pill
         ├── GridCanvasView.swift          # Single-track spring slider, drag-drop, debounced reflow
-        ├── ItemTileView.swift            # CALayer tile, vector × badge, sinusoidal jiggle
+        ├── ItemTileView.swift            # CALayer tile, notification badge, vector × badge, sinusoidal jiggle
+        ├── LiveClockIconLayer.swift      # Native macOS ClockDockTile Assets.car live hour/minute hands
         ├── FolderPreviewLayer.swift      # 3×3 miniature frosted squircle preview
-        ├── FolderOverlayView.swift       # Classic dark frosted 5×3 folder shelf + spring animation
+        ├── FolderOverlayView.swift       # iPhone-style square dark frosted 3×3 folder grid + spring animation
         ├── DeleteConfirmationView.swift  # Native Liquid Glass trash confirmation card
         ├── PageIndicatorView.swift       # Interactive click/scrub dot indicators
         └── PreferencesWindowController.swift

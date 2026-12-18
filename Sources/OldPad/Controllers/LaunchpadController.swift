@@ -58,6 +58,31 @@ final class LaunchpadController {
             self?.applySettingsChange(kind)
         }
 
+        NotificationCenter.default.addObserver(
+            forName: BadgeService.didUpdateNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            guard let self else { return }
+            self.gridCanvas.updateBadges()
+            self.folderOverlay.updateBadges()
+        }
+
+        // Automatically reload native macOS icons when system Appearance or Icon Style changes
+        let distributed = DistributedNotificationCenter.default()
+        for name in ["AppleInterfaceThemeChangedNotification", "AppleIconAppearanceChangedNotification"] {
+            distributed.addObserver(
+                forName: Notification.Name(name),
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                guard let self else { return }
+                IconCache.shared.clearAll()
+                self.gridCanvas.refreshIcons()
+                self.folderOverlay.refreshIcons()
+            }
+        }
+
         NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.activeSpaceDidChangeNotification,
             object: nil,
@@ -469,6 +494,9 @@ final class LaunchpadController {
         idleTrimWorkItem?.cancel()
         idleTrimWorkItem = nil
         backdropView.setActive(true)
+        BadgeService.shared.startPolling()
+        gridCanvas.setClockTicking(true)
+        folderOverlay.setClockTicking(true)
 
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
@@ -538,6 +566,9 @@ final class LaunchpadController {
         searchBar.unfocus()
 
         isVisible = false
+        BadgeService.shared.stopPolling()
+        gridCanvas.setClockTicking(false)
+        folderOverlay.setClockTicking(false)
 
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         guard animated, let backdropLayer = backdropView.layer, let gridLayer = contentContainer.layer else {
@@ -678,6 +709,14 @@ final class LaunchpadController {
         case .appearance:
             WallpaperService.shared.invalidateCache()
             refreshWallpaperIfNeeded(animated: isVisible)
+        case .icons:
+            IconCache.shared.clearAll()
+            gridCanvas.refreshIcons()
+            folderOverlay.refreshIcons()
+        case .badges:
+            BadgeService.shared.refreshNow()
+            gridCanvas.updateBadges()
+            folderOverlay.updateBadges()
         case .triggers, .menuBar:
             break
         case .all:
@@ -688,6 +727,12 @@ final class LaunchpadController {
             pushGridItems(preservePage: true, animated: isVisible)
             WallpaperService.shared.invalidateCache()
             refreshWallpaperIfNeeded(animated: isVisible)
+            IconCache.shared.clearAll()
+            gridCanvas.refreshIcons()
+            folderOverlay.refreshIcons()
+            BadgeService.shared.refreshNow()
+            gridCanvas.updateBadges()
+            folderOverlay.updateBadges()
         }
     }
 

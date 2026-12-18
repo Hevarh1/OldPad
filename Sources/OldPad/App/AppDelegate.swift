@@ -37,7 +37,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             case .all:
                 self.registerTriggers()
                 self.statusItem?.isVisible = AppSettings.shared.showMenuBarIcon
-            case .grid, .appearance:
+            case .grid, .appearance, .icons, .badges:
                 break
             }
         }

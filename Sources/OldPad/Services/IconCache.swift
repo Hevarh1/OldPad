@@ -127,8 +127,16 @@ final class IconCache {
         lock.unlock()
     }
 
+    private static func systemIconThemeKey() -> String {
+        let global = UserDefaults.standard.persistentDomain(forName: UserDefaults.globalDomain) ?? [:]
+        let iconTheme = (global["AppleIconAppearanceTheme"] as? String) ?? "default"
+        let style = (global["AppleInterfaceStyle"] as? String) ?? "Light"
+        let tint = (global["NSGlassTintAmount"] as? NSNumber)?.stringValue ?? ""
+        return "\(iconTheme)|\(style)|\(tint)"
+    }
+
     private func cacheKey(path: String, size: CGFloat) -> NSString {
-        "\(path)#\(Int(size))" as NSString
+        "\(path)#\(Int(size))#\(Self.systemIconThemeKey())" as NSString
     }
 
     private func renderIcon(at path: String, pixelSize: CGFloat) -> CGImage? {
