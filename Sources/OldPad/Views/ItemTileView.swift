@@ -401,17 +401,18 @@ final class ItemTileView: NSView {
         )
     }
 
-    /// Tighter hit rect covering the icon + label (+4pt margin) so gaps between grid cells act as free empty space.
+    /// Tight hit rect matching the visible app icon (excluding wide label bounds & transparent .icns margin)
+    /// so clicking anywhere in the gaps between apps cleanly dismisses OldPad.
     func hitTestContentFrame() -> CGRect {
         let iconRect = jiggleContainer.frame
-        let labelRect = labelLayer.frame
-        let union = iconRect.union(labelRect).insetBy(dx: -4, dy: -3)
-        let clamped = union.intersection(bounds)
+        let padX = iconRect.width * 0.08
+        let padY = iconRect.height * 0.08
+        let tight = iconRect.insetBy(dx: padX, dy: padY)
         return CGRect(
-            x: frame.origin.x + clamped.origin.x,
-            y: frame.origin.y + clamped.origin.y,
-            width: clamped.width,
-            height: clamped.height
+            x: frame.origin.x + tight.origin.x,
+            y: frame.origin.y + tight.origin.y,
+            width: tight.width,
+            height: tight.height
         )
     }
 
