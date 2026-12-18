@@ -19,6 +19,7 @@ final class GridCanvasView: NSView {
     private var lastScrollTimestamp: TimeInterval = 0
     private var wheelAccumulator: CGFloat = 0
     private var wheelFlipCooldown = false
+    private var gestureStartPage: Int = 0
 
     // Keyboard focus
     private var focusedIndexInPage: Int?
@@ -225,16 +226,23 @@ final class GridCanvasView: NSView {
         guard let layer = trackView.layer else { return }
         layer.removeAnimation(forKey: "trackSlide")
 
+        let delta = targetOffset - startOffset
+        guard abs(delta) > 0.5 else {
+            applyTrackTransform(offsetX: targetOffset)
+            return
+        }
+
+        // Critically damped 120Hz Launchpad spring (zero overshoot, zero sluggish tail)
         let spring = CASpringAnimation(keyPath: "transform.translation.x")
         spring.fromValue = startOffset
         spring.toValue = targetOffset
         spring.mass = 1.0
-        spring.stiffness = 230.0
-        spring.damping = 28.0
-        let distance = max(abs(targetOffset - startOffset), 1.0)
-        spring.initialVelocity = max(-6.0, min(6.0, velocityX / distance))
+        spring.stiffness = 340.0
+        spring.damping = 37.0
+        // In Core Animation, initialVelocity is normalized by signed (toValue - fromValue).
+        // Using signed delta ensures velocity toward targetOffset is POSITIVE (no backward bounce!).
+        spring.initialVelocity = max(-8.0, min(8.0, velocityX / delta))
         spring.duration = spring.settlingDuration
-        spring.fillMode = .forwards
         spring.isRemovedOnCompletion = true
         layer.add(spring, forKey: "trackSlide")
 
@@ -482,18 +490,33 @@ final class GridCanvasView: NSView {
 
             switch event.phase {
             case .began:
+                let currentX = currentPresentationOffsetX()
                 trackView.layer?.removeAnimation(forKey: "trackSlide")
-                scrollOffset = currentPresentationOffsetX()
+                scrollOffset = currentX
+                let pageW = max(bounds.width, 1.0)
+                gestureStartPage = max(0, min(pages.count - 1, Int(round(-currentX / pageW))))
                 isScrollTracking = true
                 lastScrollVelocityX = 0
                 lastScrollTimestamp = event.timestamp
-                fallthrough
+                applyTrackTransform(offsetX: scrollOffset)
             case .changed:
-                isScrollTracking = true
-                let dt = max(event.timestamp - lastScrollTimestamp, 0.008)
-                let instantVel = delta / CGFloat(dt)
-                lastScrollVelocityX = lastScrollVelocityX * 0.45 + instantVel * 0.55
-                lastScrollTimestamp = event.timestamp
+                if !isScrollTracking {
+                    let currentX = currentPresentationOffsetX()
+                    trackView.layer?.removeAnimation(forKey: "trackSlide")
+                    scrollOffset = currentX
+                    let pageW = max(bounds.width, 1.0)
+                    gestureStartPage = max(0, min(pages.count - 1, Int(round(-currentX / pageW))))
+                    isScrollTracking = true
+                    lastScrollVelocityX = 0
+                    lastScrollTimestamp = event.timestamp
+                }
+                let rawDt = event.timestamp - lastScrollTimestamp
+                if rawDt > 0.0005 {
+                    let instantVel = delta / CGFloat(rawDt)
+                    let clampedVel = max(-4500, min(4500, instantVel))
+                    lastScrollVelocityX = lastScrollVelocityX * 0.4 + clampedVel * 0.6
+                    lastScrollTimestamp = event.timestamp
+                }
 
                 let rawOffset = scrollOffset + delta
                 let minOffset = -CGFloat(pages.count - 1) * bounds.width
@@ -510,16 +533,18 @@ final class GridCanvasView: NSView {
                 }
                 applyTrackTransform(offsetX: scrollOffset)
             case .ended, .cancelled:
+                guard isScrollTracking else { return }
                 isScrollTracking = false
-                let baseOffset = -CGFloat(currentPage) * bounds.width
+                let pageW = max(bounds.width, 1.0)
+                let baseOffset = -CGFloat(gestureStartPage) * pageW
                 let dragged = scrollOffset - baseOffset
-                let threshold = bounds.width * 0.18
+                let threshold = pageW * 0.16
 
-                var targetPage = currentPage
-                if dragged < -threshold || lastScrollVelocityX < -380 {
-                    targetPage = min(pages.count - 1, currentPage + 1)
-                } else if dragged > threshold || lastScrollVelocityX > 380 {
-                    targetPage = max(0, currentPage - 1)
+                var targetPage = gestureStartPage
+                if dragged < -threshold || lastScrollVelocityX < -280 {
+                    targetPage = min(pages.count - 1, gestureStartPage + 1)
+                } else if dragged > threshold || lastScrollVelocityX > 280 {
+                    targetPage = max(0, gestureStartPage - 1)
                 }
                 goToPage(targetPage, animated: true)
             default:

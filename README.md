@@ -25,13 +25,15 @@ A native, zero-dependency **Swift + AppKit + Core Animation + Core Image** recre
 
 ## Highlights
 
-- **Razor-Sharp 120Hz Page Sliding** — All tiles sit inside a single GPU-composited `trackView` animated solely via `transform.translation.x` with a critically damped `CASpringAnimation` (`stiffness: 230, damping: 28`), rubber-band overscroll at the edges, and 1:1 two-finger trackpad tracking.
+- **Razor-Sharp 120Hz Page Sliding** — All tiles sit inside a single GPU-composited `trackView` animated solely via `transform.translation.x` with a critically damped `CASpringAnimation` (`stiffness: 340, damping: 37`), signed velocity handoff, rapid-swipe chaining without snapping back, rubber-band overscroll at the edges, and 1:1 two-finger trackpad tracking.
 - **Native Liquid Glass Search Bar** — Centered **`"App Library"`** pill using Apple's **`NSGlassEffectView`** (`.regular` style, `effectIsInteractive = true` on macOS 27+) with automatic `NSVisualEffectView` fallback on macOS 14–15.
-- **Real Desktop Wallpaper Blur** — Captures your active wallpaper and renders an edge-clamped `CIGaussianBlur` + saturation/brightness tune + vignette scrim off the main thread, cached per display and auto-invalidated on space/monitor changes.
+- **Live Behind-Window Blur & Dim** — Blurs your actual desktop and open windows in real time via `NSVisualEffectView` with adjustable blur intensity and backdrop dim (default 90%), automatically pausing blur work when hidden.
+- **Clipboard History Panel** — Built-in searchable clipboard history overlay with low-power coalesced polling (`2s` interval, `1s` tolerance) and instant refresh on open.
 - **Authentic Centered Zoom & Folder Transitions** — Open/close transitions zoom from the exact center of the screen; folders expand smoothly out of the clicked folder icon's position and shrink right back into it with a critically damped spring (`stiffness: 280, damping: 28`).
 - **Classic Folders with Seamless Drag-Out** — Hover one app over another to show the glowing merge ring (with debounced reflow so icons don't jump away while aiming). Open folders display a dark frosted **5×3** shelf with inline editable title, internal pagination, drag-out handoff (your cursor keeps holding the icon as the folder collapses), and auto-dissolve when down to one app.
 - **Smooth Jiggle Mode & Safe Uninstall** — Hold **`Option` (`⌥`)** or long-press any icon for a sinusoidal ease-in-out wobble with a geometrically centered vector `×` badge on removable user apps. Clicking `×` opens a centered **Liquid Glass confirmation card** and moves safely to Trash via `NSWorkspace.shared.recycle`.
-- **Smart Live Search** — Start typing anywhere to filter all apps (including those inside folders) with prefix, word-boundary, initials, and fuzzy subsequence ranking. Results are not auto-selected; press **`↓`** to move into the grid, navigate with arrow keys, and hit **`Return`** to launch.
+- **Smart Live Search with Instant Launch** — Start typing anywhere to filter all apps (including those inside folders) with prefix, word-boundary, initials, and fuzzy subsequence ranking. The first match is auto-selected so pressing **`Return`** opens it immediately, and standard Edit shortcuts (`⌘C`, `⌘V`, `⌘X`, `⌘A`, `⌘Z`) work across all search and text fields.
+- **Ultra-Low Resource Footprint** — Unified `160px` shared icon cache (capped at `12 MB`, `autoreleasepool` on decode, first-page-only prewarming), rasterized labels with no per-frame dynamic icon shadow blurs, zero-allocation fast path for 1–2 finger trackpad touches, and idle memory trimming (`malloc_zone_pressure_relief`) 15 seconds after hiding (~75 MB physical footprint, `0.0%` idle CPU).
 - **Live App Sync** — Monitors `/Applications`, `/System/Applications`, `/System/Applications/Utilities`, Safari Cryptex, and `~/Applications` via `DispatchSource` so newly installed or removed apps appear/disappear live.
 - **Zero External Dependencies** — Pure system frameworks only (`AppKit`, `Carbon`, `CoreImage`, `QuartzCore`, `ServiceManagement`).
 
@@ -44,7 +46,7 @@ A native, zero-dependency **Swift + AppKit + Core Animation + Core Image** recre
 | Toggle OldPad | `⌥ Space` *(customizable: `F4`, `⌃ ⌥ L`, `⌘ ⇧ L`)* |
 | Flip pages | Two-finger swipe left/right, scroll wheel, or click/scrub page dots |
 | Navigate grid | Arrow keys (`←` `→` `↑` `↓`), `Home`, `End` |
-| Search immediately | Just start typing anywhere *(press `↓` to move into results)* |
+| Search immediately | Just start typing anywhere *(first match auto-selected; `⌘C/V/X/A/Z` supported)* |
 | Launch selected app | `Return` |
 | Rearrange / uninstall (jiggle mode) | Hold `⌥ Option` or long-press any icon |
 | Create / add to folder | Drag an app directly onto another app or folder |

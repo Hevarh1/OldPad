@@ -26,6 +26,7 @@ final class LaunchpadController {
     private var openFolderID: UUID?
     private var isJiggling = false
     private(set) var isVisible = false
+    private var idleTrimWorkItem: DispatchWorkItem?
     private let reloadQueue = DispatchQueue(label: "com.oldpad.app.reload", qos: .userInitiated)
     private var reloadGeneration: UInt64 = 0
 
@@ -410,6 +411,7 @@ final class LaunchpadController {
     @objc private func clipboardButtonTapped() {
         if clipboardPanel.isHidden {
             if isJiggling { setJiggling(false) }
+            clipboardService.refreshNow()
             clipboardPanel.update(entries: clipboardService.entries)
             clipboardPanel.present(animated: true)
         } else {
@@ -464,6 +466,9 @@ final class LaunchpadController {
 
         let wasHidden = !isVisible
         isVisible = true
+        idleTrimWorkItem?.cancel()
+        idleTrimWorkItem = nil
+        backdropView.setActive(true)
 
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
@@ -545,6 +550,8 @@ final class LaunchpadController {
                 CATransaction.commit()
             }
             window.orderOut(nil)
+            backdropView.setActive(false)
+            scheduleIdleMemoryTrim()
             completion?()
             return
         }
@@ -557,6 +564,8 @@ final class LaunchpadController {
             guard let self else { return }
             if !self.isVisible {
                 window.orderOut(nil)
+                self.backdropView.setActive(false)
+                self.scheduleIdleMemoryTrim()
             }
             completion?()
         }
@@ -604,7 +613,12 @@ final class LaunchpadController {
             guard let self else { return }
             let apps = AppScanner.shared.scanInstalledApps()
             let state = LayoutStore.shared.loadAndReconcile(with: apps, itemsPerPage: itemsPerPage)
-            IconCache.shared.prewarm(apps: apps, size: 256)
+            // Only prewarm the first visible page at 160px instead of decoding every installed app up front
+            let firstPageApps = state.pages.first?.compactMap { item -> AppItem? in
+                if case .app(let app) = item { return app }
+                return nil
+            } ?? Array(apps.prefix(itemsPerPage))
+            IconCache.shared.prewarm(apps: firstPageApps, size: 160)
 
             DispatchQueue.main.async {
                 guard self.reloadGeneration == expectedGen else { return }
@@ -633,6 +647,19 @@ final class LaunchpadController {
         currentQuery = ""
         searchBar.clear(resignFocus: true, notify: false)
         pushGridItems(preservePage: false, animated: true)
+    }
+
+    private func scheduleIdleMemoryTrim() {
+        idleTrimWorkItem?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, !self.isVisible else { return }
+            // Keep existing tile layer.contents intact for instant 120Hz reopen,
+            // while releasing duplicate NSCache entries and returning empty malloc pages to macOS.
+            IconCache.shared.clearAll()
+            malloc_zone_pressure_relief(nil, 0)
+        }
+        idleTrimWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 15.0, execute: work)
     }
 
     func refreshWallpaperIfNeeded(animated: Bool) {

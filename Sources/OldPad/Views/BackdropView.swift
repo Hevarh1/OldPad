@@ -51,6 +51,10 @@ final class BackdropView: NSView {
         // Eat scroll events so macOS doesn't switch Spaces/desktops behind OldPad
     }
 
+    func setActive(_ active: Bool) {
+        blurView.state = active ? .active : .inactive
+    }
+
     func updateBlurRadius(_ radius: Double) {
         let clamped = max(12.0, min(84.0, radius))
         let normalized = (clamped - 12.0) / (84.0 - 12.0)

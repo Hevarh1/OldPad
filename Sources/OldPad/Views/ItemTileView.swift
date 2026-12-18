@@ -71,12 +71,10 @@ final class ItemTileView: NSView {
         jiggleContainer.masksToBounds = false
         contentLayer.addSublayer(jiggleContainer)
 
+        // macOS app icons already carry their own baked shadow; avoid expensive dynamic per-frame GPU shadow blur across 100+ tiles during swipes
         iconLayer.contentsGravity = .resizeAspect
         iconLayer.masksToBounds = false
-        iconLayer.shadowColor = NSColor.black.cgColor
-        iconLayer.shadowOpacity = 0.26
-        iconLayer.shadowRadius = 7
-        iconLayer.shadowOffset = CGSize(width: 0, height: -4)
+        iconLayer.allowsEdgeAntialiasing = false
         jiggleContainer.addSublayer(iconLayer)
 
         folderPreviewLayer.isHidden = true
@@ -101,16 +99,19 @@ final class ItemTileView: NSView {
         deleteCrossLayer.contentsScale = NSScreen.main?.backingScaleFactor ?? 2.0
         deleteBadgeLayer.addSublayer(deleteCrossLayer)
 
+        let initScale = NSScreen.main?.backingScaleFactor ?? 2.0
         labelLayer.font = NSFont.systemFont(ofSize: 13, weight: .regular)
         labelLayer.fontSize = 13
         labelLayer.foregroundColor = NSColor(calibratedWhite: 1.0, alpha: 0.96).cgColor
         labelLayer.alignmentMode = .center
         labelLayer.truncationMode = .end
         labelLayer.isWrapped = false
-        labelLayer.contentsScale = NSScreen.main?.backingScaleFactor ?? 2.0
+        labelLayer.contentsScale = initScale
+        labelLayer.shouldRasterize = true
+        labelLayer.rasterizationScale = initScale
         labelLayer.shadowColor = NSColor.black.cgColor
-        labelLayer.shadowOpacity = 0.62
-        labelLayer.shadowRadius = 2.5
+        labelLayer.shadowOpacity = 0.58
+        labelLayer.shadowRadius = 1.5
         labelLayer.shadowOffset = CGSize(width: 0, height: -1)
         contentLayer.addSublayer(labelLayer)
     }
@@ -119,6 +120,7 @@ final class ItemTileView: NSView {
         super.viewDidChangeBackingProperties()
         let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
         labelLayer.contentsScale = scale
+        labelLayer.rasterizationScale = scale
         deleteCrossLayer.contentsScale = scale
     }
 
@@ -184,12 +186,12 @@ final class ItemTileView: NSView {
             iconLayer.isHidden = false
             folderPreviewLayer.isHidden = true
             let cache = IconCache.shared
-            if let cached = cache.cachedIcon(for: app.path, size: 256) {
+            if let cached = cache.cachedIcon(for: app.path, size: 160) {
                 iconLayer.contents = cached
             } else {
                 iconLayer.contents = nil
                 let expectedID = item.id
-                cache.loadIconAsync(for: app.path, size: 256) { [weak self] image in
+                cache.loadIconAsync(for: app.path, size: 160) { [weak self] image in
                     guard let self, self.item.id == expectedID else { return }
                     self.iconLayer.contents = image
                 }

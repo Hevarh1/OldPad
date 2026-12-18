@@ -11,16 +11,16 @@ final class IconCache {
     private var cachedKeysByPath: [String: Set<NSString>] = [:]
 
     private init() {
-        cache.countLimit = 400
-        cache.totalCostLimit = 64 * 1024 * 1024 // 64 MB cap
+        cache.countLimit = 120
+        cache.totalCostLimit = 12 * 1024 * 1024 // 12 MB cap
     }
 
-    func cachedIcon(for path: String, size: CGFloat = 256) -> CGImage? {
+    func cachedIcon(for path: String, size: CGFloat = 160) -> CGImage? {
         let key = cacheKey(path: path, size: size)
         return cache.object(forKey: key)
     }
 
-    func icon(for path: String, size: CGFloat = 256) -> CGImage? {
+    func icon(for path: String, size: CGFloat = 160) -> CGImage? {
         let key = cacheKey(path: path, size: size)
         if let existing = cache.object(forKey: key) {
             return existing
@@ -32,7 +32,7 @@ final class IconCache {
         return image
     }
 
-    func loadIconAsync(for path: String, size: CGFloat = 256, completion: @escaping @MainActor (CGImage?) -> Void) {
+    func loadIconAsync(for path: String, size: CGFloat = 160, completion: @escaping @MainActor (CGImage?) -> Void) {
         let key = cacheKey(path: path, size: size)
         if let existing = cache.object(forKey: key) {
             if Thread.isMainThread {
@@ -60,7 +60,9 @@ final class IconCache {
 
         queue.async { [weak self] in
             guard let self else { return }
-            let rendered = self.renderIcon(at: path, pixelSize: size)
+            let rendered: CGImage? = autoreleasepool {
+                self.renderIcon(at: path, pixelSize: size)
+            }
             if let rendered {
                 self.store(rendered, forKey: key, path: path)
             }
@@ -75,7 +77,7 @@ final class IconCache {
         }
     }
 
-    func prewarm(apps: [AppItem], size: CGFloat = 256) {
+    func prewarm(apps: [AppItem], size: CGFloat = 160) {
         let paths = apps.map(\.path)
         queue.async { [weak self] in
             guard let self else { return }
@@ -88,8 +90,10 @@ final class IconCache {
                 self.lock.unlock()
                 if alreadyLoading { continue }
 
-                if let img = self.renderIcon(at: path, pixelSize: size) {
-                    self.store(img, forKey: key, path: path)
+                autoreleasepool {
+                    if let img = self.renderIcon(at: path, pixelSize: size) {
+                        self.store(img, forKey: key, path: path)
+                    }
                 }
             }
         }
@@ -103,6 +107,7 @@ final class IconCache {
         for key in keys {
             cache.removeObject(forKey: key)
         }
+        cache.removeObject(forKey: cacheKey(path: path, size: 160))
         cache.removeObject(forKey: cacheKey(path: path, size: 256))
         cache.removeObject(forKey: cacheKey(path: path, size: 128))
     }

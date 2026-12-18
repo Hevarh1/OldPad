@@ -167,12 +167,33 @@ final class PinchGestureMonitor {
     }
 
     private func processTouches(_ touches: UnsafeMutablePointer<MTTouch>, count: Int, timestamp: Double) {
+        // Fast zero-allocation check: bail out immediately for 1-2 finger touches (normal cursor/scroll)
+        var activeCount = 0
+        for i in 0..<count {
+            let s = touches[i].state
+            if s >= 3 && s <= 5 {
+                activeCount += 1
+            }
+        }
+
+        if activeCount < 3 {
+            if swipeStartCentroid != nil || minSpread != nil || hasFiredForGesture {
+                stateLock.lock()
+                minSpread = nil
+                peakSpread = 0
+                swipeStartCentroid = nil
+                swipeFingerCount = 0
+                hasFiredForGesture = false
+                stateLock.unlock()
+            }
+            return
+        }
+
         // Active states on Apple trackpads: 3 (starting), 4 (touching/moving), 5 (lingering)
         var sumX: Float = 0
         var sumY: Float = 0
-        var activeCount = 0
         var positions: [(Float, Float)] = []
-        positions.reserveCapacity(count)
+        positions.reserveCapacity(activeCount)
 
         for i in 0..<count {
             let t = touches[i]
@@ -181,22 +202,12 @@ final class PinchGestureMonitor {
                 let y = t.normalizedVector.position.y
                 sumX += x
                 sumY += y
-                activeCount += 1
                 positions.append((x, y))
             }
         }
 
         stateLock.lock()
         defer { stateLock.unlock() }
-
-        guard activeCount >= 3 else {
-            minSpread = nil
-            peakSpread = 0
-            swipeStartCentroid = nil
-            swipeFingerCount = 0
-            hasFiredForGesture = false
-            return
-        }
 
         let cx = sumX / Float(activeCount)
         let cy = sumY / Float(activeCount)

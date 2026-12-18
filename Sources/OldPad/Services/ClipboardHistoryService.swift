@@ -47,11 +47,15 @@ final class ClipboardHistoryService {
     func startMonitoring() {
         guard timer == nil else { return }
         lastChangeCount = pasteboard.changeCount
-        let poll = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+        let poll = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
             self?.checkPasteboard()
         }
-        poll.tolerance = 0.25
+        poll.tolerance = 1.0
         timer = poll
+    }
+
+    func refreshNow() {
+        checkPasteboard()
     }
 
     func stopMonitoring() {

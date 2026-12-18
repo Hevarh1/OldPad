@@ -95,11 +95,11 @@ final class FolderPreviewLayer: CALayer {
             if idx < previewApps.count {
                 let app = previewApps[idx]
                 layer.isHidden = false
-                if let cached = iconCache.cachedIcon(for: app.path, size: 128) ?? iconCache.cachedIcon(for: app.path, size: 256) {
+                if let cached = iconCache.cachedIcon(for: app.path, size: 160) {
                     layer.contents = cached
                 } else {
                     layer.contents = nil
-                    iconCache.loadIconAsync(for: app.path, size: 128) { [weak self, weak layer] img in
+                    iconCache.loadIconAsync(for: app.path, size: 160) { [weak self, weak layer] img in
                         guard let self, self.updateGeneration == expectedGen else { return }
                         layer?.contents = img
                     }
