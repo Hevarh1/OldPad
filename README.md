@@ -72,7 +72,7 @@ To cleanly replace it with **OldPad**:
 ### Build the `.app` Bundle
 
 ```bash
-git clone https://github.com/<your-username>/OldPad.git
+git clone https://github.com/Hevarh1/OldPad.git
 cd OldPad
 ./Scripts/build_app.sh
 open build/OldPad.app
