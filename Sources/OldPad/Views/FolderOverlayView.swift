@@ -24,6 +24,9 @@ final class FolderOverlayView: NSView, NSTextFieldDelegate {
     private var lastAnchorRect: NSRect?
     private let folderColumns = 3
     private let folderRows = 3
+    private let gridPadX: CGFloat = 26
+    private let gridPadTop: CGFloat = 26
+    private let gridPadBottom: CGFloat = 34
     private var itemsPerPage: Int { folderColumns * folderRows }
 
     // Drag inside/out state
@@ -130,8 +133,9 @@ final class FolderOverlayView: NSView, NSTextFieldDelegate {
         borderLayer.cornerCurve = .continuous
         panelView.layer?.addSublayer(borderLayer)
 
+        // Clip at panelView's exact rounded border (cornerRadius = 36, continuous) so icons vanish right at the folder edge
         contentContainer.wantsLayer = true
-        contentContainer.layer?.masksToBounds = true
+        contentContainer.layer?.masksToBounds = false
         panelView.addSubview(contentContainer)
 
         trackView.wantsLayer = true
@@ -163,7 +167,7 @@ final class FolderOverlayView: NSView, NSTextFieldDelegate {
         borderLayer.cornerRadius = 36
         sheenLayer.frame = panelView.bounds
         borderLayer.frame = panelView.bounds
-        contentContainer.frame = NSRect(x: 26, y: 34, width: panelWidth - 52, height: panelHeight - 60)
+        contentContainer.frame = panelView.bounds
         trackView.frame = contentContainer.bounds
         pageIndicator.frame = NSRect(x: 0, y: 8, width: panelWidth, height: 22)
         titleField.frame = NSRect(x: panelX - 60, y: panelY + panelHeight + 22, width: panelWidth + 120, height: 42)
@@ -379,9 +383,10 @@ final class FolderOverlayView: NSView, NSTextFieldDelegate {
     private func layoutTiles(animated: Bool) {
         guard contentContainer.bounds.width > 0 else { return }
         let pageW = contentContainer.bounds.width
-        let pageH = contentContainer.bounds.height
-        let cellW = pageW / CGFloat(folderColumns)
-        let cellH = pageH / CGFloat(folderRows)
+        let gridW = max(1, pageW - gridPadX * 2)
+        let gridH = max(1, contentContainer.bounds.height - gridPadTop - gridPadBottom)
+        let cellW = gridW / CGFloat(folderColumns)
+        let cellH = gridH / CGFloat(folderRows)
 
         if !isScrollTracking && draggedTile == nil {
             scrollOffset = -CGFloat(currentPage) * pageW
@@ -394,8 +399,8 @@ final class FolderOverlayView: NSView, NSTextFieldDelegate {
             let inPage = idx % itemsPerPage
             let row = inPage / folderColumns
             let col = inPage % folderColumns
-            let x = CGFloat(page) * pageW + CGFloat(col) * cellW
-            let y = pageH - CGFloat(row + 1) * cellH
+            let x = CGFloat(page) * pageW + gridPadX + CGFloat(col) * cellW
+            let y = gridPadBottom + gridH - CGFloat(row + 1) * cellH
             let target = NSRect(x: x, y: y, width: cellW, height: cellH)
 
             if animated, let layer = tile.layer {
@@ -763,13 +768,13 @@ final class FolderOverlayView: NSView, NSTextFieldDelegate {
     }
 
     private func slotIndex(at point: NSPoint) -> Int? {
-        let pageW = contentContainer.bounds.width
-        let pageH = contentContainer.bounds.height
-        guard pageW > 0, pageH > 0 else { return nil }
-        let cellW = pageW / CGFloat(folderColumns)
-        let cellH = pageH / CGFloat(folderRows)
-        let col = max(0, min(folderColumns - 1, Int(point.x / cellW)))
-        let rowFromBottom = max(0, min(folderRows - 1, Int(point.y / cellH)))
+        let gridW = contentContainer.bounds.width - gridPadX * 2
+        let gridH = contentContainer.bounds.height - gridPadTop - gridPadBottom
+        guard gridW > 0, gridH > 0 else { return nil }
+        let cellW = gridW / CGFloat(folderColumns)
+        let cellH = gridH / CGFloat(folderRows)
+        let col = max(0, min(folderColumns - 1, Int((point.x - gridPadX) / cellW)))
+        let rowFromBottom = max(0, min(folderRows - 1, Int((point.y - gridPadBottom) / cellH)))
         let row = (folderRows - 1) - rowFromBottom
         let idx = currentPage * itemsPerPage + row * folderColumns + col
         return min(max(0, idx), max(0, tiles.count - 1))
