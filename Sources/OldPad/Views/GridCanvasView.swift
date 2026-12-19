@@ -140,22 +140,45 @@ final class GridCanvasView: NSView {
         noResultsLabel.isHidden = !(isSearchMode && flatItems.isEmpty)
 
         var keepIDs = Set<String>()
+        keepIDs.reserveCapacity(flatItems.count)
+        var newlyShownIDs = Set<String>()
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+
         for item in flatItems {
             keepIDs.insert(item.id)
             if let existing = tileViewsByID[item.id] {
-                existing.configure(with: item)
+                if existing.isHidden {
+                    existing.isHidden = false
+                    newlyShownIDs.insert(item.id)
+                }
+                if existing.item != item {
+                    existing.configure(with: item)
+                }
                 existing.resetTransientVisuals()
             } else {
                 let tile = ItemTileView(item: item)
                 trackView.addSubview(tile)
                 tileViewsByID[item.id] = tile
+                newlyShownIDs.insert(item.id)
             }
         }
 
         for (id, tile) in tileViewsByID where !keepIDs.contains(id) {
-            tile.removeFromSuperview()
-            tileViewsByID.removeValue(forKey: id)
+            if isSearchMode {
+                // Keep tile alive in pool during search to avoid churning CALayers, icon decodes, and text rasterization on every keystroke.
+                if !tile.isHidden {
+                    tile.layer?.removeAnimation(forKey: "tileReflow")
+                    tile.isHidden = true
+                }
+            } else {
+                tile.removeFromSuperview()
+                tileViewsByID.removeValue(forKey: id)
+            }
         }
+
+        CATransaction.commit()
 
         syncJiggleToVisiblePage()
 
@@ -165,7 +188,7 @@ final class GridCanvasView: NSView {
             setKeyboardFocus(indexInPage: nil)
         }
 
-        layoutPages(animated: animated)
+        layoutPages(animated: animated, skippingAnimationFor: newlyShownIDs)
         onPageChanged?(currentPage, self.pages.count)
     }
 
@@ -436,7 +459,7 @@ final class GridCanvasView: NSView {
         return NSRect(x: x, y: y, width: m.cellW, height: m.cellH)
     }
 
-    private func layoutPages(animated: Bool) {
+    private func layoutPages(animated: Bool, skippingAnimationFor skipIDs: Set<String> = []) {
         guard bounds.width > 0 && bounds.height > 0 else { return }
         if !isScrollTracking && draggedTile == nil {
             scrollOffset = -CGFloat(currentPage) * bounds.width
@@ -444,19 +467,23 @@ final class GridCanvasView: NSView {
         applyTrackTransform(offsetX: scrollOffset)
 
         if animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-            animateTilesToCurrentLayout(duration: 0.26, springy: false)
+            animateTilesToCurrentLayout(duration: 0.26, springy: false, skippingAnimationFor: skipIDs)
             return
         }
 
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         for (pageIndex, page) in pages.enumerated() {
             for (itemIndex, item) in page.enumerated() {
                 guard let tile = tileViewsByID[item.id], tile !== draggedTile else { continue }
+                tile.layer?.removeAnimation(forKey: "tileReflow")
                 tile.frame = frameForSlot(page: pageIndex, index: itemIndex)
             }
         }
+        CATransaction.commit()
     }
 
-    private func animateTilesToCurrentLayout(duration: TimeInterval, springy: Bool) {
+    private func animateTilesToCurrentLayout(duration: TimeInterval, springy: Bool, skippingAnimationFor skipIDs: Set<String> = []) {
         let timing = springy
             ? CAMediaTimingFunction(controlPoints: 0.16, 1.0, 0.3, 1.0)
             : CAMediaTimingFunction(controlPoints: 0.2, 0.9, 0.25, 1.0)
@@ -465,6 +492,16 @@ final class GridCanvasView: NSView {
             for (itemIndex, item) in page.enumerated() {
                 guard let tile = tileViewsByID[item.id], tile !== draggedTile else { continue }
                 let targetFrame = frameForSlot(page: pageIndex, index: itemIndex)
+
+                if skipIDs.contains(item.id) {
+                    CATransaction.begin()
+                    CATransaction.setDisableActions(true)
+                    tile.layer?.removeAnimation(forKey: "tileReflow")
+                    tile.frame = targetFrame
+                    CATransaction.commit()
+                    continue
+                }
+
                 let targetPos = CGPoint(x: targetFrame.origin.x, y: targetFrame.origin.y)
 
                 if let layer = tile.layer {

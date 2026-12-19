@@ -226,14 +226,17 @@ final class LaunchpadController {
 
         searchBar.onQueryChanged = { [weak self] query in
             guard let self else { return }
+            let previousTrimmed = self.currentQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+            let newTrimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
             self.currentQuery = query
-            if !query.isEmpty && self.openFolderID != nil {
+            if !newTrimmed.isEmpty && self.openFolderID != nil {
                 self.closeFolder(animated: true)
             }
-            if !query.isEmpty && self.isJiggling {
+            if !newTrimmed.isEmpty && self.isJiggling {
                 self.setJiggling(false)
             }
-            self.pushGridItems(preservePage: false, animated: true)
+            guard previousTrimmed != newTrimmed else { return }
+            self.pushGridItems(preservePage: false, animated: false)
         }
 
         searchBar.onSubmit = { [weak self] in
@@ -785,7 +788,7 @@ final class LaunchpadController {
         if !currentQuery.isEmpty {
             currentQuery = ""
             searchBar.clear(resignFocus: true, notify: false)
-            pushGridItems(preservePage: true, animated: true)
+            pushGridItems(preservePage: true, animated: false)
             return
         }
         // 5. Dismiss Launchpad
@@ -866,7 +869,7 @@ final class LaunchpadController {
             if !searchBar.isFocused && !currentQuery.isEmpty {
                 currentQuery.removeLast()
                 searchBar.query = currentQuery
-                pushGridItems(preservePage: false, animated: true)
+                pushGridItems(preservePage: false, animated: false)
                 return true
             }
             return false
@@ -1064,15 +1067,51 @@ final class LaunchpadController {
         folderOverlay.setJiggling(jiggling)
     }
 
-    private func launchApp(_ app: AppItem, fromTile tile: ItemTileView) {
-        tile.playLaunchPulse()
+    private func openApplicationBundle(_ app: AppItem) {
+        let primaryURL: URL
+        if FileManager.default.fileExists(atPath: app.path) {
+            primaryURL = app.url
+        } else if !app.bundleID.isEmpty,
+                  let resolved = NSWorkspace.shared.urlForApplication(withBundleIdentifier: app.bundleID) {
+            primaryURL = resolved
+        } else {
+            primaryURL = app.url
+        }
+
         let config = NSWorkspace.OpenConfiguration()
         config.activates = true
+        config.addsToRecentItems = true
 
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in
-            self?.hide {
-                NSWorkspace.shared.openApplication(at: app.url, configuration: config) { _, _ in }
+        NSWorkspace.shared.openApplication(at: primaryURL, configuration: config) { runningApp, error in
+            if let error {
+                NSLog("[OldPad] openApplication failed for %@ (%@): %@", app.name, primaryURL.path, error.localizedDescription)
+                DispatchQueue.main.async {
+                    if !NSWorkspace.shared.open(primaryURL) {
+                        if !app.bundleID.isEmpty,
+                           let existing = NSRunningApplication.runningApplications(withBundleIdentifier: app.bundleID).first {
+                            existing.unhide()
+                            existing.activate(options: [.activateAllWindows])
+                        } else {
+                            NSSound.beep()
+                        }
+                    }
+                }
+            } else if let runningApp, runningApp.isHidden {
+                DispatchQueue.main.async {
+                    runningApp.unhide()
+                    runningApp.activate(options: [.activateAllWindows])
+                }
             }
+        }
+    }
+
+    private func launchApp(_ app: AppItem, fromTile tile: ItemTileView) {
+        tile.playLaunchPulse()
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) { [weak self] in
+            guard let self else { return }
+            self.openApplicationBundle(app)
+            self.hide(animated: true)
         }
     }
 
@@ -1150,9 +1189,8 @@ final class LaunchpadController {
 
     @objc private func contextOpen(_ sender: NSMenuItem) {
         guard let app = sender.representedObject as? AppItem else { return }
-        hide {
-            NSWorkspace.shared.openApplication(at: app.url, configuration: NSWorkspace.OpenConfiguration()) { _, _ in }
-        }
+        openApplicationBundle(app)
+        hide(animated: true)
     }
 
     @objc private func contextReveal(_ sender: NSMenuItem) {

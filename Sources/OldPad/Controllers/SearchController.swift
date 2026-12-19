@@ -35,17 +35,42 @@ final class SearchController {
             return 900 - min(name.count, 50)
         }
 
-        // Word-boundary prefix match (e.g. "code" -> "Visual Studio Code")
-        let words = name.components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty }
-        for (idx, word) in words.enumerated() {
-            if word.hasPrefix(needle) {
-                return 800 - idx * 10 - min(name.count, 50)
+        // Word-boundary prefix & initials scan (zero heap allocations per app)
+        let needleScalars = Array(needle.unicodeScalars)
+        var wordIndex = 0
+        var inWord = false
+        var initialMatchIndex = 0
+        var initialsStillMatching = true
+        var initialsMatched = false
+        var i = name.startIndex
+
+        while i < name.endIndex {
+            let isAlnum = name[i].unicodeScalars.allSatisfy { CharacterSet.alphanumerics.contains($0) }
+            if isAlnum {
+                if !inWord {
+                    inWord = true
+                    if name[i...].hasPrefix(needle) {
+                        return 800 - wordIndex * 10 - min(name.count, 50)
+                    }
+                    if initialsStillMatching && initialMatchIndex < needleScalars.count {
+                        if name[i].unicodeScalars.first == needleScalars[initialMatchIndex] {
+                            initialMatchIndex += 1
+                            if initialMatchIndex == needleScalars.count {
+                                initialsMatched = true
+                            }
+                        } else {
+                            initialsStillMatching = false
+                        }
+                    }
+                    wordIndex += 1
+                }
+            } else {
+                inWord = false
             }
+            i = name.index(after: i)
         }
 
-        // Initials match (e.g. "vsc" -> "Visual Studio Code")
-        let initials = words.compactMap(\.first).map(String.init).joined()
-        if initials.hasPrefix(needle) {
+        if initialsMatched {
             return 720
         }
 
