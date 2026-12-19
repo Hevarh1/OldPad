@@ -37,13 +37,13 @@ final class ItemTileView: NSView {
         }
     }
 
-    init(item: LaunchpadItem, frame: NSRect = .zero) {
+    init(item: LaunchpadItem, frame: NSRect = .zero, loadIcon: Bool = true) {
         self.item = item
         super.init(frame: frame)
         wantsLayer = true
         layer?.masksToBounds = false
         setupLayers()
-        configure(with: item)
+        configure(with: item, loadIcon: loadIcon)
     }
 
     required init?(coder: NSCoder) {
@@ -61,6 +61,7 @@ final class ItemTileView: NSView {
         mergeRingLayer.borderWidth = 1.5
         mergeRingLayer.cornerCurve = .continuous
         mergeRingLayer.opacity = 0.0
+        mergeRingLayer.isHidden = true
         contentLayer.addSublayer(mergeRingLayer)
 
         focusRingLayer.backgroundColor = NSColor(calibratedWhite: 1.0, alpha: 0.14).cgColor
@@ -68,6 +69,7 @@ final class ItemTileView: NSView {
         focusRingLayer.borderWidth = 1.75
         focusRingLayer.cornerCurve = .continuous
         focusRingLayer.opacity = 0.0
+        focusRingLayer.isHidden = true
         contentLayer.addSublayer(focusRingLayer)
 
         // Jiggle container holds icon + folder preview + delete badge so they wobble seamlessly as one unit
@@ -112,6 +114,7 @@ final class ItemTileView: NSView {
         deleteBadgeLayer.shadowRadius = 4
         deleteBadgeLayer.shadowOffset = CGSize(width: 0, height: -1.5)
         deleteBadgeLayer.opacity = 0.0
+        deleteBadgeLayer.isHidden = true
         jiggleContainer.addSublayer(deleteBadgeLayer)
 
         deleteCrossLayer.fillColor = nil
@@ -129,8 +132,6 @@ final class ItemTileView: NSView {
         labelLayer.truncationMode = .end
         labelLayer.isWrapped = false
         labelLayer.contentsScale = initScale
-        labelLayer.shouldRasterize = true
-        labelLayer.rasterizationScale = initScale
         labelLayer.shadowColor = NSColor.black.cgColor
         labelLayer.shadowOpacity = 0.58
         labelLayer.shadowRadius = 1.5
@@ -142,7 +143,6 @@ final class ItemTileView: NSView {
         super.viewDidChangeBackingProperties()
         let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
         labelLayer.contentsScale = scale
-        labelLayer.rasterizationScale = scale
         notificationBadgeText.contentsScale = scale
         deleteCrossLayer.contentsScale = scale
     }
@@ -207,7 +207,7 @@ final class ItemTileView: NSView {
         CATransaction.commit()
     }
 
-    func configure(with item: LaunchpadItem) {
+    func configure(with item: LaunchpadItem, loadIcon: Bool = true) {
         self.item = item
         labelLayer.string = item.displayName
 
@@ -221,16 +221,20 @@ final class ItemTileView: NSView {
                 liveClockLayer.startTicking()
             } else {
                 liveClockLayer.stopTicking()
-                let cache = IconCache.shared
-                if let cached = cache.cachedIcon(for: app.path, size: 160) {
-                    iconLayer.contents = cached
+                if loadIcon {
+                    let cache = IconCache.shared
+                    if let cached = cache.cachedIcon(for: app.path, size: 128) {
+                        iconLayer.contents = cached
+                    } else {
+                        iconLayer.contents = nil
+                        let expectedID = item.id
+                        cache.loadIconAsync(for: app.path, size: 128) { [weak self] image in
+                            guard let self, self.item.id == expectedID else { return }
+                            self.iconLayer.contents = image
+                        }
+                    }
                 } else {
                     iconLayer.contents = nil
-                    let expectedID = item.id
-                    cache.loadIconAsync(for: app.path, size: 160) { [weak self] image in
-                        guard let self, self.item.id == expectedID else { return }
-                        self.iconLayer.contents = image
-                    }
                 }
             }
         case .folder(let folder):
@@ -238,7 +242,11 @@ final class ItemTileView: NSView {
             liveClockLayer.isHidden = true
             liveClockLayer.stopTicking()
             folderPreviewLayer.isHidden = false
-            folderPreviewLayer.update(with: folder.apps, iconCache: .shared)
+            if loadIcon {
+                folderPreviewLayer.update(with: folder.apps, iconCache: .shared)
+            } else {
+                folderPreviewLayer.releaseIconContents()
+            }
         }
 
         labelLayer.isHidden = !AppSettings.shared.showAppLabels
@@ -352,6 +360,10 @@ final class ItemTileView: NSView {
         guard isMergeTarget != active else { return }
         isMergeTarget = active
 
+        if active {
+            mergeRingLayer.isHidden = false
+        }
+
         let opacityTarget: Float = active ? 1.0 : 0.0
         let scaleTarget: CGFloat = active ? 1.08 : 0.92
 
@@ -372,12 +384,19 @@ final class ItemTileView: NSView {
         CATransaction.setDisableActions(true)
         mergeRingLayer.opacity = opacityTarget
         mergeRingLayer.transform = CATransform3DMakeScale(scaleTarget, scaleTarget, 1.0)
+        if !active {
+            mergeRingLayer.isHidden = true
+        }
         CATransaction.commit()
     }
 
     func setKeyboardFocused(_ focused: Bool) {
         guard isKeyboardFocused != focused else { return }
         isKeyboardFocused = focused
+
+        if focused {
+            focusRingLayer.isHidden = false
+        }
 
         let target: Float = focused ? 1.0 : 0.0
         let anim = CABasicAnimation(keyPath: "opacity")
@@ -389,6 +408,9 @@ final class ItemTileView: NSView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         focusRingLayer.opacity = target
+        if !focused {
+            focusRingLayer.isHidden = true
+        }
         CATransaction.commit()
     }
 
@@ -459,6 +481,9 @@ final class ItemTileView: NSView {
         }
 
         let target: Float = shouldShow ? 1.0 : 0.0
+        if shouldShow {
+            deleteBadgeLayer.isHidden = false
+        }
         if animated {
             let fade = CABasicAnimation(keyPath: "opacity")
             fade.fromValue = deleteBadgeLayer.presentation()?.opacity ?? deleteBadgeLayer.opacity
@@ -477,6 +502,9 @@ final class ItemTileView: NSView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         deleteBadgeLayer.opacity = target
+        if !shouldShow {
+            deleteBadgeLayer.isHidden = true
+        }
         CATransaction.commit()
     }
 
@@ -514,6 +542,33 @@ final class ItemTileView: NSView {
             width: tight.width,
             height: tight.height
         )
+    }
+
+    func releaseIconContents() {
+        iconLayer.contents = nil
+        folderPreviewLayer.releaseIconContents()
+    }
+
+    func restoreIconIfNeeded() {
+        switch item {
+        case .app(let app):
+            if !iconLayer.isHidden && iconLayer.contents == nil {
+                let cache = IconCache.shared
+                if let cached = cache.cachedIcon(for: app.path, size: 128) {
+                    iconLayer.contents = cached
+                } else {
+                    let expectedID = item.id
+                    cache.loadIconAsync(for: app.path, size: 128) { [weak self] image in
+                        guard let self, self.item.id == expectedID else { return }
+                        self.iconLayer.contents = image
+                    }
+                }
+            }
+        case .folder(let folder):
+            if !folderPreviewLayer.isHidden {
+                folderPreviewLayer.restoreIfNeeded(with: folder.apps, iconCache: .shared)
+            }
+        }
     }
 
     func setLightweightShadows(_ lightweight: Bool) {

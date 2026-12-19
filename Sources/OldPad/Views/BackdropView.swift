@@ -52,6 +52,7 @@ final class BackdropView: NSView {
     }
 
     func setActive(_ active: Bool) {
+        blurView.isHidden = !active
         blurView.state = active ? .active : .inactive
     }
 

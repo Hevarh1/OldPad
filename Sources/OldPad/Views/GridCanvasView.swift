@@ -142,26 +142,33 @@ final class GridCanvasView: NSView {
         var keepIDs = Set<String>()
         keepIDs.reserveCapacity(flatItems.count)
         var newlyShownIDs = Set<String>()
+        let visibleRange = (currentPage - 1)...(currentPage + 1)
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
 
-        for item in flatItems {
-            keepIDs.insert(item.id)
-            if let existing = tileViewsByID[item.id] {
-                if existing.isHidden {
-                    existing.isHidden = false
+        for (pageIndex, page) in self.pages.enumerated() {
+            let isNearCurrent = visibleRange.contains(pageIndex)
+            for item in page {
+                keepIDs.insert(item.id)
+                if let existing = tileViewsByID[item.id] {
+                    if existing.isHidden && isNearCurrent {
+                        existing.isHidden = false
+                        newlyShownIDs.insert(item.id)
+                    }
+                    if existing.item != item {
+                        existing.configure(with: item, loadIcon: isNearCurrent)
+                    } else if isNearCurrent {
+                        existing.restoreIconIfNeeded()
+                    }
+                    existing.resetTransientVisuals()
+                } else {
+                    let tile = ItemTileView(item: item, loadIcon: isNearCurrent)
+                    tile.isHidden = !isNearCurrent
+                    trackView.addSubview(tile)
+                    tileViewsByID[item.id] = tile
                     newlyShownIDs.insert(item.id)
                 }
-                if existing.item != item {
-                    existing.configure(with: item)
-                }
-                existing.resetTransientVisuals()
-            } else {
-                let tile = ItemTileView(item: item)
-                trackView.addSubview(tile)
-                tileViewsByID[item.id] = tile
-                newlyShownIDs.insert(item.id)
             }
         }
 
@@ -195,6 +202,42 @@ final class GridCanvasView: NSView {
     func setJiggling(_ jiggling: Bool) {
         isJiggling = jiggling
         syncJiggleToVisiblePage()
+    }
+
+    func releaseOffPageIcons() {
+        let keepIDs: Set<String>
+        if currentPage < pages.count {
+            keepIDs = Set(pages[currentPage].map(\.id))
+        } else {
+            keepIDs = []
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for (id, tile) in tileViewsByID where !keepIDs.contains(id) {
+            tile.isHidden = true
+            tile.releaseIconContents()
+        }
+        CATransaction.commit()
+    }
+
+    func restoreIconsForVisiblePages() {
+        let visibleRange = (currentPage - 1)...(currentPage + 1)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for (pageIndex, page) in pages.enumerated() {
+            let shouldBeVisible = visibleRange.contains(pageIndex)
+            for item in page {
+                if shouldBeVisible {
+                    if let tile = tileViewsByID[item.id] {
+                        tile.isHidden = false
+                        tile.restoreIconIfNeeded()
+                    }
+                } else if let tile = tileViewsByID[item.id], tile !== draggedTile {
+                    tile.isHidden = true
+                }
+            }
+        }
+        CATransaction.commit()
     }
 
     func refreshIcons() {
@@ -240,6 +283,7 @@ final class GridCanvasView: NSView {
         if isJiggling {
             syncJiggleToVisiblePage()
         }
+        restoreIconsForVisiblePages()
 
         if animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             animateTrack(to: targetOffset, from: previousOffset, velocityX: lastScrollVelocityX)
@@ -474,10 +518,12 @@ final class GridCanvasView: NSView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         for (pageIndex, page) in pages.enumerated() {
+            let isNearCurrent = abs(pageIndex - currentPage) <= 1
             for (itemIndex, item) in page.enumerated() {
                 guard let tile = tileViewsByID[item.id], tile !== draggedTile else { continue }
                 tile.layer?.removeAnimation(forKey: "tileReflow")
                 tile.frame = frameForSlot(page: pageIndex, index: itemIndex)
+                tile.isHidden = !isNearCurrent
             }
         }
         CATransaction.commit()

@@ -497,6 +497,7 @@ final class LaunchpadController {
         idleTrimWorkItem?.cancel()
         idleTrimWorkItem = nil
         backdropView.setActive(true)
+        gridCanvas.restoreIconsForVisiblePages()
         BadgeService.shared.startPolling()
         gridCanvas.setClockTicking(true)
         folderOverlay.setClockTicking(true)
@@ -652,7 +653,7 @@ final class LaunchpadController {
                 if case .app(let app) = item { return app }
                 return nil
             } ?? Array(apps.prefix(itemsPerPage))
-            IconCache.shared.prewarm(apps: firstPageApps, size: 160)
+            IconCache.shared.prewarm(apps: firstPageApps, size: 128)
 
             DispatchQueue.main.async {
                 guard self.reloadGeneration == expectedGen else { return }
@@ -687,13 +688,14 @@ final class LaunchpadController {
         idleTrimWorkItem?.cancel()
         let work = DispatchWorkItem { [weak self] in
             guard let self, !self.isVisible else { return }
-            // Keep existing tile layer.contents intact for instant 120Hz reopen,
-            // while releasing duplicate NSCache entries and returning empty malloc pages to macOS.
+            // Keep current page icon contents hot for instant reopen,
+            // while releasing off-page icons, duplicate NSCache entries, and empty malloc pages.
+            self.gridCanvas.releaseOffPageIcons()
             IconCache.shared.clearAll()
             malloc_zone_pressure_relief(nil, 0)
         }
         idleTrimWorkItem = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 15.0, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8.0, execute: work)
     }
 
     func refreshWallpaperIfNeeded(animated: Bool) {

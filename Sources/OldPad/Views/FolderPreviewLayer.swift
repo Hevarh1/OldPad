@@ -86,6 +86,21 @@ final class FolderPreviewLayer: CALayer {
         CATransaction.commit()
     }
 
+    func releaseIconContents() {
+        updateGeneration &+= 1
+        for layer in miniIconLayers {
+            layer.contents = nil
+        }
+    }
+
+    func restoreIfNeeded(with apps: [AppItem], iconCache: IconCache) {
+        let previewApps = Array(apps.prefix(9))
+        let needsRestore = previewApps.indices.contains { miniIconLayers[$0].contents == nil }
+        if needsRestore {
+            update(with: apps, iconCache: iconCache)
+        }
+    }
+
     func update(with apps: [AppItem], iconCache: IconCache) {
         updateGeneration &+= 1
         let expectedGen = updateGeneration
@@ -95,11 +110,11 @@ final class FolderPreviewLayer: CALayer {
             if idx < previewApps.count {
                 let app = previewApps[idx]
                 layer.isHidden = false
-                if let cached = iconCache.cachedIcon(for: app.path, size: 160) {
+                if let cached = iconCache.cachedIcon(for: app.path, size: 64) {
                     layer.contents = cached
                 } else {
                     layer.contents = nil
-                    iconCache.loadIconAsync(for: app.path, size: 160) { [weak self, weak layer] img in
+                    iconCache.loadIconAsync(for: app.path, size: 64) { [weak self, weak layer] img in
                         guard let self, self.updateGeneration == expectedGen else { return }
                         layer?.contents = img
                     }

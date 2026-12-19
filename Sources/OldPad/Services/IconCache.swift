@@ -11,8 +11,8 @@ final class IconCache {
     private var cachedKeysByPath: [String: Set<NSString>] = [:]
 
     private init() {
-        cache.countLimit = 120
-        cache.totalCostLimit = 12 * 1024 * 1024 // 12 MB cap
+        cache.countLimit = 96
+        cache.totalCostLimit = 6 * 1024 * 1024 // 6 MB cap
     }
 
     func cachedIcon(for path: String, size: CGFloat = 160) -> CGImage? {
