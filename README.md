@@ -35,6 +35,10 @@
 
 OldPad's Preferences window features a macOS System Settings-style sidebar with **real-time interactive previews** powered by a built-in macOS wallpaper, real installed app icons, live `CIGaussianBlur`, and smooth cross-fade transitions:
 
+| Grid Size (`6×4` · `7×5` · `8×5` · `9×6`) | Labels & Badges (Icons-Only Mode) | Wallpaper Blur & Backdrop Dim |
+| :---: | :---: | :---: |
+| ![Grid Size Preview](docs/screenshots/preview-grid.gif) | ![Labels & Badges Preview](docs/screenshots/preview-labels.gif) | ![Blur & Dim Preview](docs/screenshots/preview-blur.gif) |
+
 | Tab | Option | Live Preview Behavior |
 | :--- | :--- | :--- |
 | **Triggers** | **Shortcut** | Animated keycap pill opening & closing the Launchpad grid |
