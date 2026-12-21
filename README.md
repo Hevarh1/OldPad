@@ -31,6 +31,24 @@
 
 ---
 
+## Live Visual Settings
+
+OldPad's Preferences window features a macOS System Settings-style sidebar with **real-time interactive previews** powered by a built-in macOS wallpaper, real installed app icons, live `CIGaussianBlur`, and smooth cross-fade transitions:
+
+| Tab | Option | Live Preview Behavior |
+| :--- | :--- | :--- |
+| **Triggers** | **Shortcut** | Animated keycap pill opening & closing the Launchpad grid |
+| **Triggers** | **Hot Corner** | Animated cursor ring highlighting your chosen screen corner |
+| **Triggers** | **4-Finger Pinch** | Trackpad pinch-in / spread-out gesture preview |
+| **Appearance** | **Grid Size** | Live `6×4`, `7×5`, `8×5`, or `9×6` layout switching |
+| **Appearance** | **Show App Labels** | Cross-fades labels off and scales icons up in icons-only mode |
+| **Appearance** | **Notification Badges** | Live Dock badge counts appearing/disappearing on real app icons |
+| **Appearance** | **Wallpaper Blur** | Real-time Core Image Gaussian blur slider preview |
+| **Appearance** | **Backdrop Dim** | Real-time backdrop dim strength slider preview |
+| **General** | **Startup & Menu Bar** | Launch at Login, Menu Bar Icon, Reset Layout, Quit |
+
+---
+
 ## Why OldPad?
 
 Newer macOS releases removed the classic fullscreen Launchpad. **OldPad** brings it back as a tiny, native AppKit app that feels built into macOS:
