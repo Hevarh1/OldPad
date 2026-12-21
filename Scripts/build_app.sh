@@ -26,7 +26,18 @@ if [ -f "$ROOT_DIR/Resources/AppIcon.icns" ]; then
     cp "$ROOT_DIR/Resources/AppIcon.icns" "$RESOURCES_DIR/AppIcon.icns"
 fi
 
-# Ad-hoc code sign for clean local launch on Apple Silicon
-codesign --force --deep --sign - "$APP_BUNDLE"
+if [ -d "$ROOT_DIR/Resources/Previews" ]; then
+    mkdir -p "$RESOURCES_DIR/Previews"
+    cp -R "$ROOT_DIR/Resources/Previews/"* "$RESOURCES_DIR/Previews/" 2>/dev/null || true
+fi
+
+SIGN_IDENTITY="${CODESIGN_IDENTITY:--}"
+if [ "$SIGN_IDENTITY" = "-" ]; then
+    echo "Ad-hoc signing $APP_BUNDLE..."
+    codesign --force --deep --sign - "$APP_BUNDLE"
+else
+    echo "Signing $APP_BUNDLE with $SIGN_IDENTITY..."
+    codesign --force --deep --options runtime --timestamp --sign "$SIGN_IDENTITY" "$APP_BUNDLE"
+fi
 
 echo "Done! Built: $APP_BUNDLE"

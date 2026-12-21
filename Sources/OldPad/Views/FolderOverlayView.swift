@@ -14,6 +14,7 @@ final class FolderOverlayView: NSView, NSTextFieldDelegate {
     private let pageIndicator = PageIndicatorView()
 
     private var tiles: [ItemTileView] = []
+    private var tileCacheByFolderID: [UUID: [ItemTileView]] = [:]
     private var currentPage: Int = 0
     private var scrollOffset: CGFloat = 0
     private var isScrollTracking = false
@@ -188,8 +189,12 @@ final class FolderOverlayView: NSView, NSTextFieldDelegate {
         titleField.stringValue = folder.title
         isHidden = false
         rebuildTiles()
-        needsLayout = true
-        layoutSubtreeIfNeeded()
+        if panelView.bounds.width <= 0 {
+            needsLayout = true
+            layoutSubtreeIfNeeded()
+        } else {
+            layoutTiles(animated: false)
+        }
 
         clearAnimations()
 
@@ -201,28 +206,28 @@ final class FolderOverlayView: NSView, NSTextFieldDelegate {
         CATransaction.commit()
 
         if animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-            let startTransform = folderTransform(toward: anchorRect, scale: 0.14)
+            let startTransform = folderTransform(toward: anchorRect, scale: 0.28)
 
             let spring = CASpringAnimation(keyPath: "transform")
             spring.fromValue = startTransform
             spring.toValue = CATransform3DIdentity
-            spring.mass = 1.0
-            spring.stiffness = 280.0
-            spring.damping = 28.0
+            spring.mass = 0.85
+            spring.stiffness = 460.0
+            spring.damping = 34.0
             spring.duration = spring.settlingDuration
             panelView.layer?.add(spring, forKey: "folderOpen")
 
             let fade = CABasicAnimation(keyPath: "opacity")
             fade.fromValue = 0.0
             fade.toValue = 1.0
-            fade.duration = 0.22
+            fade.duration = 0.14
             fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
             layer?.add(fade, forKey: "folderFadeIn")
 
             let titleSlide = CABasicAnimation(keyPath: "transform.translation.y")
-            titleSlide.fromValue = -16.0
+            titleSlide.fromValue = -12.0
             titleSlide.toValue = 0.0
-            titleSlide.duration = 0.28
+            titleSlide.duration = 0.18
             titleSlide.timingFunction = CAMediaTimingFunction(controlPoints: 0.16, 1.0, 0.3, 1.0)
             titleField.layer?.add(titleSlide, forKey: "titleSlideIn")
         }
@@ -362,16 +367,29 @@ final class FolderOverlayView: NSView, NSTextFieldDelegate {
     }
 
     private func rebuildTiles() {
-        tiles.forEach { $0.removeFromSuperview() }
+        for tile in tiles {
+            tile.removeFromSuperview()
+        }
         tiles.removeAll()
 
         guard let folder else { return }
-        for app in folder.apps {
-            let tile = ItemTileView(item: .app(app))
-            tile.setLightweightShadows(true)
-            tile.setJiggling(isJiggling)
-            trackView.addSubview(tile)
-            tiles.append(tile)
+        if let cached = tileCacheByFolderID[folder.id],
+           cached.count == folder.apps.count,
+           zip(cached, folder.apps).allSatisfy({ $0.0.item == .app($0.1) }) {
+            for tile in cached {
+                tile.setJiggling(isJiggling)
+                trackView.addSubview(tile)
+                tiles.append(tile)
+            }
+        } else {
+            for app in folder.apps {
+                let tile = ItemTileView(item: .app(app))
+                tile.setLightweightShadows(true)
+                tile.setJiggling(isJiggling)
+                trackView.addSubview(tile)
+                tiles.append(tile)
+            }
+            tileCacheByFolderID[folder.id] = tiles
         }
 
         let pageCount = max(1, Int(ceil(Double(folder.apps.count) / Double(itemsPerPage))))

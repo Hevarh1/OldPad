@@ -3,7 +3,7 @@ import QuartzCore
 
 final class ClipboardPanelView: NSView, NSTableViewDataSource, NSTableViewDelegate, NSTextFieldDelegate {
     private let panelShadowLayer = CALayer()
-    private let panelView = NSView()
+    private let panelView = NSVisualEffectView()
     private let topSheenLayer = CAGradientLayer()
     private let borderLayer = CALayer()
 
@@ -31,6 +31,8 @@ final class ClipboardPanelView: NSView, NSTableViewDataSource, NSTableViewDelega
 
     private var allEntries: [ClipboardEntry] = []
     private var filteredEntries: [ClipboardEntry] = []
+    private var hoveredRow: Int = -1
+    private var tableTrackingArea: NSTrackingArea?
     private let relativeFormatter = RelativeDateTimeFormatter()
 
     var onSelectEntry: ((ClipboardEntry) -> Void)?
@@ -64,15 +66,19 @@ final class ClipboardPanelView: NSView, NSTableViewDataSource, NSTableViewDelega
         panelShadowLayer.shadowOffset = CGSize(width: 0, height: -12)
         layer?.addSublayer(panelShadowLayer)
 
+        panelView.material = .hudWindow
+        panelView.blendingMode = .behindWindow
+        panelView.state = .active
+        panelView.appearance = NSAppearance(named: .darkAqua)
         panelView.wantsLayer = true
-        panelView.layer?.backgroundColor = NSColor(calibratedRed: 0.09, green: 0.10, blue: 0.12, alpha: 0.90).cgColor
+        panelView.layer?.backgroundColor = NSColor(calibratedWhite: 0.14, alpha: 0.28).cgColor
         panelView.layer?.cornerRadius = 22
         panelView.layer?.cornerCurve = .continuous
         panelView.layer?.masksToBounds = true
         addSubview(panelView)
 
         topSheenLayer.colors = [
-            NSColor(calibratedWhite: 1.0, alpha: 0.09).cgColor,
+            NSColor(calibratedWhite: 1.0, alpha: 0.14).cgColor,
             NSColor(calibratedWhite: 1.0, alpha: 0.0).cgColor
         ]
         topSheenLayer.startPoint = CGPoint(x: 0.5, y: 1.0)
@@ -80,7 +86,7 @@ final class ClipboardPanelView: NSView, NSTableViewDataSource, NSTableViewDelega
         panelView.layer?.addSublayer(topSheenLayer)
 
         borderLayer.borderWidth = 0.75
-        borderLayer.borderColor = NSColor(calibratedWhite: 1.0, alpha: 0.16).cgColor
+        borderLayer.borderColor = NSColor(calibratedWhite: 1.0, alpha: 0.22).cgColor
         borderLayer.cornerRadius = 22
         borderLayer.cornerCurve = .continuous
         panelView.layer?.addSublayer(borderLayer)
@@ -187,6 +193,13 @@ final class ClipboardPanelView: NSView, NSTableViewDataSource, NSTableViewDelega
         scrollView.autohidesScrollers = true
         scrollView.scrollerStyle = .overlay
         scrollView.borderType = .noBorder
+        scrollView.contentView.postsBoundsChangedNotifications = true
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(scrollDidChange),
+            name: NSView.boundsDidChangeNotification,
+            object: scrollView.contentView
+        )
         panelView.addSubview(scrollView)
 
         // Empty State
@@ -373,6 +386,57 @@ final class ClipboardPanelView: NSView, NSTableViewDataSource, NSTableViewDelega
         tableView.reloadData()
     }
 
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tableTrackingArea {
+            removeTrackingArea(tableTrackingArea)
+        }
+        let area = NSTrackingArea(
+            rect: bounds,
+            options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        tableTrackingArea = area
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        updateHoveredRow(from: event.locationInWindow)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        setHoveredRow(-1)
+    }
+
+    @objc private func scrollDidChange() {
+        guard let window else { return }
+        updateHoveredRow(from: window.mouseLocationOutsideOfEventStream)
+    }
+
+    private func updateHoveredRow(from pointInWindow: NSPoint) {
+        let pointInTable = tableView.convert(pointInWindow, from: nil)
+        let pointInClip = scrollView.contentView.convert(pointInWindow, from: nil)
+        guard scrollView.contentView.bounds.contains(pointInClip) else {
+            setHoveredRow(-1)
+            return
+        }
+        let row = tableView.row(at: pointInTable)
+        setHoveredRow(row)
+    }
+
+    private func setHoveredRow(_ newRow: Int) {
+        guard newRow != hoveredRow else { return }
+        let oldRow = hoveredRow
+        hoveredRow = newRow
+        if oldRow >= 0, let oldCell = tableView.view(atColumn: 0, row: oldRow, makeIfNecessary: false) as? ClipboardRowView {
+            oldCell.setHovered(false)
+        }
+        if newRow >= 0, let newCell = tableView.view(atColumn: 0, row: newRow, makeIfNecessary: false) as? ClipboardRowView {
+            newCell.setHovered(true)
+        }
+    }
+
     override func mouseDown(with event: NSEvent) {
         let local = convert(event.locationInWindow, from: nil)
         if !panelView.frame.contains(local) {
@@ -384,6 +448,47 @@ final class ClipboardPanelView: NSView, NSTableViewDataSource, NSTableViewDelega
     override func scrollWheel(with event: NSEvent) { }
 
     @objc private func clearTapped() {
+        guard !allEntries.isEmpty else { return }
+        let menu = NSMenu()
+        menu.appearance = NSAppearance(named: .darkAqua)
+
+        let today = NSMenuItem(title: "Clear Today", action: #selector(clearToday), keyEquivalent: "")
+        today.target = self
+        menu.addItem(today)
+
+        let week = NSMenuItem(title: "Clear Last 7 Days", action: #selector(clearLast7Days), keyEquivalent: "")
+        week.target = self
+        menu.addItem(week)
+
+        let month = NSMenuItem(title: "Clear Last 30 Days", action: #selector(clearLast30Days), keyEquivalent: "")
+        month.target = self
+        menu.addItem(month)
+
+        menu.addItem(.separator())
+
+        let all = NSMenuItem(title: "Clear All", action: #selector(clearAllConfirmed), keyEquivalent: "")
+        all.target = self
+        menu.addItem(all)
+
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: clearButton.bounds.height + 4), in: clearButton)
+    }
+
+    @objc private func clearToday() {
+        let start = Calendar.current.startOfDay(for: Date())
+        ClipboardHistoryService.shared.clearSince(start)
+    }
+
+    @objc private func clearLast7Days() {
+        guard let since = Calendar.current.date(byAdding: .day, value: -7, to: Date()) else { return }
+        ClipboardHistoryService.shared.clearSince(since)
+    }
+
+    @objc private func clearLast30Days() {
+        guard let since = Calendar.current.date(byAdding: .day, value: -30, to: Date()) else { return }
+        ClipboardHistoryService.shared.clearSince(since)
+    }
+
+    @objc private func clearAllConfirmed() {
         onClearAll?()
     }
 
@@ -430,7 +535,7 @@ final class ClipboardPanelView: NSView, NSTableViewDataSource, NSTableViewDelega
         let cellID = NSUserInterfaceItemIdentifier("ClipboardCardCell")
         let cell = (tableView.makeView(withIdentifier: cellID, owner: self) as? ClipboardRowView) ?? ClipboardRowView(identifier: cellID)
         let timestamp = relativeFormatter.localizedString(for: entry.copiedAt, relativeTo: Date())
-        cell.configure(entry: entry, timestamp: timestamp) { [weak self] id in
+        cell.configure(entry: entry, timestamp: timestamp, isHovered: row == hoveredRow) { [weak self] id in
             self?.onDeleteEntry?(id)
         }
         return cell
@@ -444,7 +549,6 @@ private final class ClipboardRowView: NSTableCellView {
     private let deleteButton = NSButton()
     private var entryID: UUID?
     private var onDelete: ((UUID) -> Void)?
-    private var trackingArea: NSTrackingArea?
 
     init(identifier: NSUserInterfaceItemIdentifier) {
         super.init(frame: NSRect(x: 0, y: 0, width: 320, height: 68))
@@ -502,36 +606,14 @@ private final class ClipboardRowView: NSTableCellView {
         timeLabel.frame = NSRect(x: 12, y: 7, width: bounds.width - 48, height: 14)
     }
 
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        if let trackingArea {
-            removeTrackingArea(trackingArea)
-        }
-        let area = NSTrackingArea(
-            rect: bounds,
-            options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
-            owner: self,
-            userInfo: nil
-        )
-        addTrackingArea(area)
-        trackingArea = area
+    func setHovered(_ hovered: Bool) {
+        layer?.backgroundColor = NSColor(calibratedWhite: 1.0, alpha: hovered ? 0.14 : 0.06).cgColor
+        layer?.borderColor = NSColor(calibratedWhite: 1.0, alpha: hovered ? 0.22 : 0.08).cgColor
+        deleteButton.isHidden = !hovered
+        copyHintIcon.isHidden = !hovered
     }
 
-    override func mouseEntered(with event: NSEvent) {
-        layer?.backgroundColor = NSColor(calibratedWhite: 1.0, alpha: 0.12).cgColor
-        layer?.borderColor = NSColor(calibratedWhite: 1.0, alpha: 0.18).cgColor
-        deleteButton.isHidden = false
-        copyHintIcon.isHidden = false
-    }
-
-    override func mouseExited(with event: NSEvent) {
-        layer?.backgroundColor = NSColor(calibratedWhite: 1.0, alpha: 0.055).cgColor
-        layer?.borderColor = NSColor(calibratedWhite: 1.0, alpha: 0.07).cgColor
-        deleteButton.isHidden = true
-        copyHintIcon.isHidden = true
-    }
-
-    func configure(entry: ClipboardEntry, timestamp: String, onDelete: @escaping (UUID) -> Void) {
+    func configure(entry: ClipboardEntry, timestamp: String, isHovered: Bool, onDelete: @escaping (UUID) -> Void) {
         entryID = entry.id
         self.onDelete = onDelete
         let singleLine = entry.text
@@ -540,10 +622,7 @@ private final class ClipboardRowView: NSTableCellView {
             .trimmingCharacters(in: .whitespacesAndNewlines)
         previewLabel.stringValue = singleLine
         timeLabel.stringValue = "\(timestamp)  •  \(entry.text.count) chars"
-        layer?.backgroundColor = NSColor(calibratedWhite: 1.0, alpha: 0.055).cgColor
-        layer?.borderColor = NSColor(calibratedWhite: 1.0, alpha: 0.07).cgColor
-        deleteButton.isHidden = true
-        copyHintIcon.isHidden = true
+        setHovered(isHovered)
     }
 
     @objc private func deleteTapped() {

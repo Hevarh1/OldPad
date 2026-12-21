@@ -13,7 +13,10 @@ final class BadgeService {
     private var timer: Timer?
     private var isActive = false
     private(set) var badgesByBundleID: [String: String] = [:]
-    private(set) var hasPromptedForAccessibility = false
+    private(set) var hasPromptedForAccessibility: Bool {
+        get { UserDefaults.standard.bool(forKey: "accessibility.hasPrompted") }
+        set { UserDefaults.standard.set(newValue, forKey: "accessibility.hasPrompted") }
+    }
 
     private init() {}
 
@@ -47,9 +50,6 @@ final class BadgeService {
     func startPolling() {
         guard !isActive else { return }
         isActive = true
-        if AppSettings.shared.showNotificationBadges {
-            requestAccessibilityPermissionIfNeeded()
-        }
         refreshNow()
         let poll = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
             self?.refreshNow()

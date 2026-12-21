@@ -1,11 +1,57 @@
 import AppKit
 import ServiceManagement
 
-/// Modern macOS System Settings-style Preferences window (grouped translucent cards, hairline dividers, SF Symbol badges).
+/// Modern macOS System Settings-style Preferences window with a sidebar and live animated previews.
 final class PreferencesWindowController: NSWindowController {
+    private enum Section: Int, CaseIterable {
+        case triggers
+        case appearance
+        case general
+
+        var title: String {
+            switch self {
+            case .triggers: return "Triggers"
+            case .appearance: return "Appearance"
+            case .general: return "General"
+            }
+        }
+
+        var subtitle: String {
+            switch self {
+            case .triggers: return "Choose how you open and dismiss OldPad."
+            case .appearance: return "Customize the Launchpad grid, icons, and backdrop."
+            case .general: return "Startup behavior, menu bar access, and layout tools."
+            }
+        }
+
+        var symbol: String {
+            switch self {
+            case .triggers: return "command"
+            case .appearance: return "sparkles"
+            case .general: return "gearshape"
+            }
+        }
+
+        var tint: NSColor {
+            switch self {
+            case .triggers: return .systemIndigo
+            case .appearance: return .systemPurple
+            case .general: return .systemGray
+            }
+        }
+    }
+
     private let settings = AppSettings.shared
+    private var selectedSection: Section = .triggers
 
     private let appIconView = NSImageView()
+    private var sidebarRows: [Section: SidebarRowView] = [:]
+
+    private let sectionTitleLabel = NSTextField(labelWithString: "")
+    private let sectionSubtitleLabel = NSTextField(labelWithString: "")
+    private let previewView = SettingsPreviewView()
+    private let detailContainer = NSStackView()
+
     private let gridPopup = NSPopUpButton()
     private let showLabelsSwitch = NSSwitch()
     private let showBadgesSwitch = NSSwitch()
@@ -18,15 +64,21 @@ final class PreferencesWindowController: NSWindowController {
     private let loginSwitch = NSSwitch()
     private let menuBarSwitch = NSSwitch()
 
+    private var sectionViews: [Section: NSView] = [:]
+
     var onResetLayout: (() -> Void)?
 
     convenience init() {
+        let fixedSize = NSSize(width: 720, height: 610)
         let win = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 492, height: 704),
+            contentRect: NSRect(origin: .zero, size: fixedSize),
             styleMask: [.titled, .closable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
+        win.minSize = fixedSize
+        win.maxSize = fixedSize
+        win.setContentSize(fixedSize)
         win.title = ""
         win.titleVisibility = .hidden
         win.titlebarAppearsTransparent = true
@@ -36,67 +88,165 @@ final class PreferencesWindowController: NSWindowController {
         self.init(window: win)
         buildUI()
         syncFromSettings()
+        selectSection(.triggers)
     }
 
     private func buildUI() {
         guard let content = window?.contentView else { return }
 
-        let bg = NSVisualEffectView()
-        bg.material = .sidebar
-        bg.blendingMode = .behindWindow
-        bg.state = .active
-        bg.translatesAutoresizingMaskIntoConstraints = false
-        content.addSubview(bg)
+        // Split root: Sidebar (left) | Divider | Detail pane (right)
+        let sidebar = NSVisualEffectView()
+        sidebar.material = .sidebar
+        sidebar.blendingMode = .withinWindow
+        sidebar.state = .active
+        sidebar.translatesAutoresizingMaskIntoConstraints = false
+        content.addSubview(sidebar)
+
+        let divider = NSBox()
+        divider.boxType = .separator
+        divider.translatesAutoresizingMaskIntoConstraints = false
+        content.addSubview(divider)
+
+        let detailBg = NSView()
+        detailBg.wantsLayer = true
+        detailBg.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
+        detailBg.translatesAutoresizingMaskIntoConstraints = false
+        content.addSubview(detailBg)
+
         NSLayoutConstraint.activate([
-            bg.leadingAnchor.constraint(equalTo: content.leadingAnchor),
-            bg.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-            bg.topAnchor.constraint(equalTo: content.topAnchor),
-            bg.bottomAnchor.constraint(equalTo: content.bottomAnchor)
+            sidebar.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            sidebar.topAnchor.constraint(equalTo: content.topAnchor),
+            sidebar.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+            sidebar.widthAnchor.constraint(equalToConstant: 204),
+
+            divider.leadingAnchor.constraint(equalTo: sidebar.trailingAnchor),
+            divider.topAnchor.constraint(equalTo: content.topAnchor),
+            divider.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+            divider.widthAnchor.constraint(equalToConstant: 1),
+
+            detailBg.leadingAnchor.constraint(equalTo: divider.trailingAnchor),
+            detailBg.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            detailBg.topAnchor.constraint(equalTo: content.topAnchor),
+            detailBg.bottomAnchor.constraint(equalTo: content.bottomAnchor)
         ])
 
+        buildSidebar(in: sidebar)
+        buildDetailPane(in: detailBg)
+    }
+
+    private func buildSidebar(in container: NSView) {
+        let stack = NSStackView()
+        stack.orientation = .vertical
+        stack.alignment = .width
+        stack.spacing = 4
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(stack)
+
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 10),
+            stack.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -10),
+            stack.topAnchor.constraint(equalTo: container.topAnchor, constant: 44)
+        ])
+
+        // App Header in Sidebar
+        appIconView.image = Self.loadAppIcon()
+        appIconView.imageScaling = .scaleProportionallyUpOrDown
+        appIconView.widthAnchor.constraint(equalToConstant: 36).isActive = true
+        appIconView.heightAnchor.constraint(equalToConstant: 36).isActive = true
+
+        let appTitle = NSTextField(labelWithString: "OldPad")
+        appTitle.font = NSFont.systemFont(ofSize: 15, weight: .bold)
+
+        let appSub = NSTextField(labelWithString: "Settings")
+        appSub.font = NSFont.systemFont(ofSize: 11.5)
+        appSub.textColor = .secondaryLabelColor
+
+        let appText = NSStackView(views: [appTitle, appSub])
+        appText.orientation = .vertical
+        appText.alignment = .leading
+        appText.spacing = 1
+
+        let header = NSStackView(views: [appIconView, appText])
+        header.orientation = .horizontal
+        header.alignment = .centerY
+        header.spacing = 10
+        header.edgeInsets = NSEdgeInsets(top: 0, left: 6, bottom: 14, right: 6)
+
+        let headerWrap = NSView()
+        header.translatesAutoresizingMaskIntoConstraints = false
+        headerWrap.addSubview(header)
+        NSLayoutConstraint.activate([
+            header.leadingAnchor.constraint(equalTo: headerWrap.leadingAnchor),
+            header.topAnchor.constraint(equalTo: headerWrap.topAnchor),
+            header.bottomAnchor.constraint(equalTo: headerWrap.bottomAnchor),
+            header.trailingAnchor.constraint(lessThanOrEqualTo: headerWrap.trailingAnchor)
+        ])
+        stack.addArrangedSubview(headerWrap)
+
+        // Navigation Items
+        for section in Section.allCases {
+            let row = SidebarRowView(
+                title: section.title,
+                symbol: section.symbol,
+                tint: section.tint
+            ) { [weak self] in
+                self?.selectSection(section)
+            }
+            sidebarRows[section] = row
+            stack.addArrangedSubview(row)
+        }
+    }
+
+    private func buildDetailPane(in container: NSView) {
         let root = NSStackView()
         root.orientation = .vertical
         root.alignment = .leading
         root.spacing = 14
-        root.edgeInsets = NSEdgeInsets(top: 32, left: 24, bottom: 22, right: 24)
+        root.edgeInsets = NSEdgeInsets(top: 26, left: 26, bottom: 20, right: 26)
         root.translatesAutoresizingMaskIntoConstraints = false
-        bg.addSubview(root)
+        container.addSubview(root)
+
         NSLayoutConstraint.activate([
-            root.leadingAnchor.constraint(equalTo: bg.leadingAnchor),
-            root.trailingAnchor.constraint(equalTo: bg.trailingAnchor),
-            root.topAnchor.constraint(equalTo: bg.topAnchor),
-            root.bottomAnchor.constraint(equalTo: bg.bottomAnchor)
+            root.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            root.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            root.topAnchor.constraint(equalTo: container.topAnchor),
+            root.bottomAnchor.constraint(lessThanOrEqualTo: container.bottomAnchor),
+            container.widthAnchor.constraint(equalToConstant: 515),
+            container.heightAnchor.constraint(equalToConstant: 610)
         ])
 
-        // Header
-        appIconView.image = Self.loadAppIcon()
-        appIconView.imageScaling = .scaleProportionallyUpOrDown
-        appIconView.widthAnchor.constraint(equalToConstant: 56).isActive = true
-        appIconView.heightAnchor.constraint(equalToConstant: 56).isActive = true
+        sectionTitleLabel.font = NSFont.systemFont(ofSize: 20, weight: .bold)
+        sectionTitleLabel.setContentCompressionResistancePriority(.required, for: .vertical)
+        sectionSubtitleLabel.font = NSFont.systemFont(ofSize: 12)
+        sectionSubtitleLabel.textColor = .secondaryLabelColor
+        sectionSubtitleLabel.setContentCompressionResistancePriority(.required, for: .vertical)
 
-        let title = NSTextField(labelWithString: "OldPad")
-        title.font = NSFont.systemFont(ofSize: 22, weight: .bold)
-
-        let subtitle = NSTextField(labelWithString: "Launchpad, shortcuts & appearance")
-        subtitle.font = NSFont.systemFont(ofSize: 12.5)
-        subtitle.textColor = .secondaryLabelColor
-
-        let titleStack = NSStackView(views: [title, subtitle])
+        let titleStack = NSStackView(views: [sectionTitleLabel, sectionSubtitleLabel])
         titleStack.orientation = .vertical
         titleStack.alignment = .leading
-        titleStack.spacing = 2
+        titleStack.spacing = 3
+        titleStack.setContentCompressionResistancePriority(.required, for: .vertical)
+        root.addArrangedSubview(titleStack)
 
-        let header = NSStackView(views: [appIconView, titleStack])
-        header.orientation = .horizontal
-        header.alignment = .centerY
-        header.spacing = 14
-        root.addArrangedSubview(header)
+        root.addArrangedSubview(previewView)
+        previewView.widthAnchor.constraint(equalTo: root.widthAnchor, constant: -52).isActive = true
 
-        // Card 1: Triggers
+        detailContainer.orientation = .vertical
+        detailContainer.alignment = .leading
+        detailContainer.spacing = 14
+        root.addArrangedSubview(detailContainer)
+        detailContainer.widthAnchor.constraint(equalTo: root.widthAnchor, constant: -52).isActive = true
+
+        buildControls()
+        sectionViews[.triggers] = buildTriggersSection()
+        sectionViews[.appearance] = buildAppearanceSection()
+        sectionViews[.general] = buildGeneralSection()
+    }
+
+    private func buildControls() {
         for preset in HotKeyPreset.allCases { hotkeyPopup.addItem(withTitle: preset.title) }
         hotkeyPopup.target = self
         hotkeyPopup.action = #selector(hotkeyChanged)
-        hotkeyPopup.controlSize = .regular
 
         hotkeyStatusLabel.font = NSFont.systemFont(ofSize: 11, weight: .medium)
         hotkeyStatusLabel.isSelectable = false
@@ -110,31 +260,6 @@ final class PreferencesWindowController: NSWindowController {
         pinchSwitch.target = self
         pinchSwitch.action = #selector(pinchToggled)
 
-        root.addArrangedSubview(makeCard(rows: [
-            makeCardRow(
-                symbol: "command",
-                color: .systemIndigo,
-                title: "Shortcut",
-                subtitleView: hotkeyStatusLabel,
-                control: hotkeyPopup
-            ),
-            makeCardRow(
-                symbol: "cursorarrow.click.2",
-                color: .systemBlue,
-                title: "Hot Corner",
-                subtitle: "Open when hovering a screen corner",
-                control: hotCornerPopup
-            ),
-            makeCardRow(
-                symbol: "hand.pinch",
-                color: .systemTeal,
-                title: "4-Finger Pinch",
-                subtitle: "Pinch in to open, spread out to close",
-                control: pinchSwitch
-            )
-        ]))
-
-        // Card 2: Appearance
         for preset in GridPreset.all { gridPopup.addItem(withTitle: preset.title) }
         gridPopup.target = self
         gridPopup.action = #selector(gridChanged)
@@ -149,53 +274,14 @@ final class PreferencesWindowController: NSWindowController {
 
         blurSlider.target = self
         blurSlider.action = #selector(blurChanged)
-        blurSlider.isContinuous = false
+        blurSlider.isContinuous = true
         blurSlider.widthAnchor.constraint(equalToConstant: 145).isActive = true
 
         dimSlider.target = self
         dimSlider.action = #selector(dimChanged)
-        dimSlider.isContinuous = false
+        dimSlider.isContinuous = true
         dimSlider.widthAnchor.constraint(equalToConstant: 145).isActive = true
 
-        root.addArrangedSubview(makeCard(rows: [
-            makeCardRow(
-                symbol: "square.grid.3x3",
-                color: .systemPurple,
-                title: "Grid Size",
-                subtitle: "Number of apps per page",
-                control: gridPopup
-            ),
-            makeCardRow(
-                symbol: "textformat",
-                color: .systemBlue,
-                title: "Show App Labels",
-                subtitle: "Hide for an iPhone-style icons-only grid",
-                control: showLabelsSwitch
-            ),
-            makeCardRow(
-                symbol: "app.badge",
-                color: .systemRed,
-                title: "Notification Badges",
-                subtitle: "Live Dock badge counts (uses Accessibility)",
-                control: showBadgesSwitch
-            ),
-            makeCardRow(
-                symbol: "aqi.medium",
-                color: .systemCyan,
-                title: "Wallpaper Blur",
-                subtitle: nil,
-                control: blurSlider
-            ),
-            makeCardRow(
-                symbol: "circle.lefthalf.filled",
-                color: .systemGray,
-                title: "Backdrop Dim",
-                subtitle: nil,
-                control: dimSlider
-            )
-        ]))
-
-        // Card 3: General
         loginSwitch.controlSize = .small
         loginSwitch.target = self
         loginSwitch.action = #selector(loginToggled)
@@ -203,25 +289,132 @@ final class PreferencesWindowController: NSWindowController {
         menuBarSwitch.controlSize = .small
         menuBarSwitch.target = self
         menuBarSwitch.action = #selector(menuBarToggled)
+    }
 
-        root.addArrangedSubview(makeCard(rows: [
+    private func buildTriggersSection() -> NSView {
+        let stack = NSStackView()
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 12
+
+        let card = makeCard(rows: [
+            makeCardRow(
+                symbol: "command",
+                title: "Shortcut",
+                subtitleView: hotkeyStatusLabel,
+                control: hotkeyPopup,
+                onHover: { [weak self] in
+                    self?.previewView.show(.hotkey)
+                }
+            ),
+            makeCardRow(
+                symbol: "cursorarrow.click.2",
+                title: "Hot Corner",
+                subtitle: "Open when hovering a screen corner",
+                control: hotCornerPopup,
+                onHover: { [weak self] in
+                    self?.previewView.show(.hotCorner)
+                }
+            ),
+            makeCardRow(
+                symbol: "hand.pinch",
+                title: "4-Finger Pinch",
+                subtitle: "Pinch in to open, spread out to close",
+                control: pinchSwitch,
+                onHover: { [weak self] in
+                    self?.previewView.show(.pinch)
+                }
+            )
+        ])
+        stack.addArrangedSubview(card)
+        card.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+
+        let hint = NSTextField(labelWithString: "Hover any option above to preview how it works.")
+        hint.font = NSFont.systemFont(ofSize: 11)
+        hint.textColor = .tertiaryLabelColor
+        stack.addArrangedSubview(hint)
+
+        return stack
+    }
+
+    private func buildAppearanceSection() -> NSView {
+        let card = makeCard(rows: [
+            makeCardRow(
+                symbol: "square.grid.3x3",
+                title: "Grid Size",
+                subtitle: "Number of apps per page",
+                control: gridPopup,
+                onHover: { [weak self] in
+                    self?.previewView.show(.grid)
+                }
+            ),
+            makeCardRow(
+                symbol: "textformat",
+                title: "Show App Labels",
+                subtitle: "Hide for an iPhone-style icons-only grid",
+                control: showLabelsSwitch,
+                onHover: { [weak self] in
+                    self?.previewView.show(.labels)
+                }
+            ),
+            makeCardRow(
+                symbol: "app.badge",
+                title: "Notification Badges",
+                subtitle: "Live Dock badge counts (uses Accessibility)",
+                control: showBadgesSwitch,
+                onHover: { [weak self] in
+                    self?.previewView.show(.badges)
+                }
+            ),
+            makeCardRow(
+                symbol: "aqi.medium",
+                title: "Wallpaper Blur",
+                control: blurSlider,
+                onHover: { [weak self] in
+                    self?.previewView.show(.blur)
+                }
+            ),
+            makeCardRow(
+                symbol: "circle.lefthalf.filled",
+                title: "Backdrop Dim",
+                control: dimSlider,
+                onHover: { [weak self] in
+                    self?.previewView.show(.dim)
+                }
+            )
+        ])
+        return card
+    }
+
+    private func buildGeneralSection() -> NSView {
+        let stack = NSStackView()
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 12
+
+        let card = makeCard(rows: [
             makeCardRow(
                 symbol: "power",
-                color: .systemGreen,
                 title: "Launch at Login",
-                subtitle: nil,
-                control: loginSwitch
+                control: loginSwitch,
+                onHover: { [weak self] in
+                    self?.previewView.show(.login)
+                }
             ),
             makeCardRow(
                 symbol: "menubar.rectangle",
-                color: .systemOrange,
                 title: "Menu Bar Icon",
                 subtitle: "Always accessible via top-left gear",
-                control: menuBarSwitch
+                control: menuBarSwitch,
+                onHover: { [weak self] in
+                    self?.previewView.show(.menuBar)
+                }
             )
-        ]))
+        ])
+        stack.addArrangedSubview(card)
+        card.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
 
-        // Quick Setup Buttons Row
+        // Quick Setup buttons
         let kbBtn = NSButton(title: "Keyboard Settings…", target: self, action: #selector(openKeyboardSettings))
         kbBtn.bezelStyle = .rounded
         kbBtn.image = NSImage(systemSymbolName: "keyboard", accessibilityDescription: nil)
@@ -232,27 +425,16 @@ final class PreferencesWindowController: NSWindowController {
         tpBtn.image = NSImage(systemSymbolName: "trackpad", accessibilityDescription: nil)
         tpBtn.imagePosition = .imageLeading
 
-        let setupHint = NSTextField(labelWithString: "Turn off Spotlight for ⌘ Space, or Launchpad & Show Desktop for gestures.")
-        setupHint.font = NSFont.systemFont(ofSize: 11)
-        setupHint.textColor = .secondaryLabelColor
-        setupHint.isSelectable = false
-
         let setupBtns = NSStackView(views: [kbBtn, tpBtn])
         setupBtns.orientation = .horizontal
         setupBtns.spacing = 10
+        stack.addArrangedSubview(setupBtns)
 
-        let setupStack = NSStackView(views: [setupHint, setupBtns])
-        setupStack.orientation = .vertical
-        setupStack.alignment = .leading
-        setupStack.spacing = 6
-        root.addArrangedSubview(setupStack)
-
-        // Footer
+        // Footer actions
         let footer = NSStackView()
         footer.orientation = .horizontal
         footer.alignment = .centerY
         footer.distribution = .equalSpacing
-        footer.widthAnchor.constraint(equalToConstant: 444).isActive = true
 
         let resetBtn = NSButton(title: "Reset Layout…", target: self, action: #selector(resetTapped))
         resetBtn.bezelStyle = .rounded
@@ -263,18 +445,51 @@ final class PreferencesWindowController: NSWindowController {
 
         footer.addArrangedSubview(resetBtn)
         footer.addArrangedSubview(quitBtn)
-        root.addArrangedSubview(footer)
+        stack.addArrangedSubview(footer)
+        footer.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+
+        return stack
+    }
+
+    private func selectSection(_ section: Section) {
+        selectedSection = section
+        sectionTitleLabel.stringValue = section.title
+        sectionSubtitleLabel.stringValue = section.subtitle
+
+        for (sec, row) in sidebarRows {
+            row.setSelected(sec == section)
+        }
+
+        detailContainer.arrangedSubviews.forEach {
+            detailContainer.removeArrangedSubview($0)
+            $0.removeFromSuperview()
+        }
+
+        if let view = sectionViews[section] {
+            detailContainer.addArrangedSubview(view)
+            view.widthAnchor.constraint(equalTo: detailContainer.widthAnchor).isActive = true
+        }
+
+        previewView.isHidden = (section == .general)
+
+        switch section {
+        case .triggers:
+            previewView.show(.hotkey)
+        case .appearance:
+            previewView.show(.grid)
+        case .general:
+            break
+        }
     }
 
     private func makeCard(rows: [NSView]) -> NSView {
         let card = NSView()
         card.wantsLayer = true
-        card.layer?.backgroundColor = NSColor.controlBackgroundColor.withAlphaComponent(0.55).cgColor
+        card.layer?.backgroundColor = NSColor.controlBackgroundColor.withAlphaComponent(0.65).cgColor
         card.layer?.cornerRadius = 12
         card.layer?.cornerCurve = .continuous
         card.layer?.borderWidth = 0.5
         card.layer?.borderColor = NSColor.separatorColor.withAlphaComponent(0.45).cgColor
-        card.widthAnchor.constraint(equalToConstant: 444).isActive = true
 
         let stack = NSStackView()
         stack.orientation = .vertical
@@ -301,7 +516,7 @@ final class PreferencesWindowController: NSWindowController {
                 sep.translatesAutoresizingMaskIntoConstraints = false
                 sepWrap.addSubview(sep)
                 NSLayoutConstraint.activate([
-                    sep.leadingAnchor.constraint(equalTo: sepWrap.leadingAnchor, constant: 48),
+                    sep.leadingAnchor.constraint(equalTo: sepWrap.leadingAnchor, constant: 46),
                     sep.trailingAnchor.constraint(equalTo: sepWrap.trailingAnchor, constant: -14),
                     sep.centerYAnchor.constraint(equalTo: sepWrap.centerYAnchor)
                 ])
@@ -314,17 +529,17 @@ final class PreferencesWindowController: NSWindowController {
 
     private func makeCardRow(
         symbol: String,
-        color: NSColor,
         title: String,
         subtitle: String? = nil,
         subtitleView: NSView? = nil,
-        control: NSView
+        control: NSView,
+        onHover: (() -> Void)? = nil
     ) -> NSView {
-        let row = NSView()
+        let row = HoverableRowView(onHover: onHover)
 
         let imgView = NSImageView()
         if let img = NSImage(systemSymbolName: symbol, accessibilityDescription: nil) {
-            let cfg = NSImage.SymbolConfiguration(pointSize: 14, weight: .regular)
+            let cfg = NSImage.SymbolConfiguration(pointSize: 13.5, weight: .regular)
             imgView.image = img.withSymbolConfiguration(cfg)
             imgView.contentTintColor = .secondaryLabelColor
         }
@@ -356,10 +571,10 @@ final class PreferencesWindowController: NSWindowController {
         row.addSubview(textStack)
         row.addSubview(control)
 
-        let rowHeight: CGFloat = (subtitle != nil || subtitleView != nil) ? 50 : 42
+        let rowHeight: CGFloat = (subtitle != nil || subtitleView != nil) ? 48 : 40
         NSLayoutConstraint.activate([
             row.heightAnchor.constraint(greaterThanOrEqualToConstant: rowHeight),
-            imgView.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: 15),
+            imgView.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: 14),
             imgView.centerYAnchor.constraint(equalTo: row.centerYAnchor),
             imgView.widthAnchor.constraint(equalToConstant: 20),
             imgView.heightAnchor.constraint(equalToConstant: 20),
@@ -424,15 +639,19 @@ final class PreferencesWindowController: NSWindowController {
         guard GridPreset.all.indices.contains(idx) else { return }
         let preset = GridPreset.all[idx]
         settings.setGrid(columns: preset.columns, rows: preset.rows)
+        previewView.show(.grid)
     }
 
     @objc private func showLabelsToggled() {
-        settings.showAppLabels = (showLabelsSwitch.state == .on)
+        let enabled = (showLabelsSwitch.state == .on)
+        settings.showAppLabels = enabled
+        previewView.show(.labels)
     }
 
     @objc private func showBadgesToggled() {
         let enabled = (showBadgesSwitch.state == .on)
         settings.showNotificationBadges = enabled
+        previewView.show(.badges)
         if enabled {
             BadgeService.shared.requestAccessibilityPermissionIfNeeded()
         }
@@ -441,21 +660,27 @@ final class PreferencesWindowController: NSWindowController {
     @objc private func hotkeyChanged() {
         let idx = hotkeyPopup.indexOfSelectedItem
         guard HotKeyPreset.allCases.indices.contains(idx) else { return }
-        settings.hotKeyPreset = HotKeyPreset.allCases[idx]
+        let preset = HotKeyPreset.allCases[idx]
+        settings.hotKeyPreset = preset
+        previewView.show(.hotkey)
     }
 
     @objc private func hotCornerChanged() {
         let idx = hotCornerPopup.indexOfSelectedItem
         guard HotCornerPosition.allCases.indices.contains(idx) else { return }
-        settings.hotCorner = HotCornerPosition.allCases[idx]
+        let corner = HotCornerPosition.allCases[idx]
+        settings.hotCorner = corner
+        previewView.show(.hotCorner)
     }
 
     @objc private func blurChanged() {
         settings.blurRadius = blurSlider.doubleValue
+        previewView.show(.blur)
     }
 
     @objc private func dimChanged() {
         settings.backdropDim = dimSlider.doubleValue
+        previewView.show(.dim)
     }
 
     @objc private func loginToggled() {
@@ -468,14 +693,19 @@ final class PreferencesWindowController: NSWindowController {
         } catch {
             loginSwitch.state = (SMAppService.mainApp.status == .enabled) ? .on : .off
         }
+        previewView.show(.login)
     }
 
     @objc private func menuBarToggled() {
-        settings.showMenuBarIcon = (menuBarSwitch.state == .on)
+        let enabled = (menuBarSwitch.state == .on)
+        settings.showMenuBarIcon = enabled
+        previewView.show(.menuBar)
     }
 
     @objc private func pinchToggled() {
-        settings.pinchGestureEnabled = (pinchSwitch.state == .on)
+        let enabled = (pinchSwitch.state == .on)
+        settings.pinchGestureEnabled = enabled
+        previewView.show(.pinch)
     }
 
     @objc private func openKeyboardSettings() {
@@ -503,5 +733,118 @@ final class PreferencesWindowController: NSWindowController {
         if alert.runModal() == .alertFirstButtonReturn {
             onResetLayout?()
         }
+    }
+}
+
+/// Clean native macOS System Settings sidebar row with icon badge, proper padding, and crisp selection state.
+private final class SidebarRowView: NSView {
+    private let iconBadge = NSView()
+    private let iconView = NSImageView()
+    private let label = NSTextField(labelWithString: "")
+    private let tint: NSColor
+    private let onClick: () -> Void
+    private var isSelected = false
+
+    init(title: String, symbol: String, tint: NSColor, onClick: @escaping () -> Void) {
+        self.tint = tint
+        self.onClick = onClick
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.cornerRadius = 7
+        layer?.cornerCurve = .continuous
+
+        iconBadge.wantsLayer = true
+        iconBadge.layer?.cornerRadius = 5
+        iconBadge.layer?.cornerCurve = .continuous
+        iconBadge.layer?.backgroundColor = tint.cgColor
+        iconBadge.translatesAutoresizingMaskIntoConstraints = false
+
+        if let img = NSImage(systemSymbolName: symbol, accessibilityDescription: nil) {
+            let cfg = NSImage.SymbolConfiguration(pointSize: 11.5, weight: .semibold)
+            iconView.image = img.withSymbolConfiguration(cfg)
+            iconView.contentTintColor = .white
+        }
+        iconView.imageScaling = .scaleProportionallyDown
+        iconView.translatesAutoresizingMaskIntoConstraints = false
+        iconBadge.addSubview(iconView)
+
+        label.stringValue = title
+        label.font = NSFont.systemFont(ofSize: 13, weight: .medium)
+        label.textColor = .labelColor
+        label.translatesAutoresizingMaskIntoConstraints = false
+
+        addSubview(iconBadge)
+        addSubview(label)
+
+        NSLayoutConstraint.activate([
+            heightAnchor.constraint(equalToConstant: 32),
+            iconBadge.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
+            iconBadge.centerYAnchor.constraint(equalTo: centerYAnchor),
+            iconBadge.widthAnchor.constraint(equalToConstant: 21),
+            iconBadge.heightAnchor.constraint(equalToConstant: 21),
+
+            iconView.centerXAnchor.constraint(equalTo: iconBadge.centerXAnchor),
+            iconView.centerYAnchor.constraint(equalTo: iconBadge.centerYAnchor),
+
+            label.leadingAnchor.constraint(equalTo: iconBadge.trailingAnchor, constant: 9),
+            label.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -8),
+            label.centerYAnchor.constraint(equalTo: centerYAnchor)
+        ])
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    func setSelected(_ selected: Bool) {
+        isSelected = selected
+        layer?.backgroundColor = selected ? NSColor.selectedContentBackgroundColor.cgColor : NSColor.clear.cgColor
+        label.textColor = selected ? .white : .labelColor
+        label.font = NSFont.systemFont(ofSize: 13, weight: selected ? .semibold : .medium)
+        iconBadge.layer?.backgroundColor = selected ? NSColor.white.withAlphaComponent(0.22).cgColor : tint.cgColor
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        onClick()
+    }
+}
+
+/// Lightweight row wrapper that highlights on hover and notifies the preview panel.
+private final class HoverableRowView: NSView {
+    private let onHover: (() -> Void)?
+    private var trackingArea: NSTrackingArea?
+
+    init(onHover: (() -> Void)?) {
+        self.onHover = onHover
+        super.init(frame: .zero)
+        wantsLayer = true
+    }
+
+    required init?(coder: NSCoder) {
+        self.onHover = nil
+        super.init(coder: coder)
+        wantsLayer = true
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let existing = trackingArea { removeTrackingArea(existing) }
+        let area = NSTrackingArea(
+            rect: bounds,
+            options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        trackingArea = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.045).cgColor
+        onHover?()
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        layer?.backgroundColor = NSColor.clear.cgColor
     }
 }

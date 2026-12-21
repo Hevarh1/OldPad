@@ -94,6 +94,15 @@ final class ClipboardHistoryService {
         onChange?()
     }
 
+    func clearSince(_ date: Date) {
+        let before = entries.count
+        entries.removeAll { $0.copiedAt >= date }
+        if entries.count != before {
+            save()
+            onChange?()
+        }
+    }
+
     private func checkPasteboard() {
         let currentCount = pasteboard.changeCount
         guard currentCount != lastChangeCount else { return }
