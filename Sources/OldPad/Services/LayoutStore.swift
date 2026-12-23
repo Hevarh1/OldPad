@@ -22,11 +22,19 @@ final class LayoutStore {
 
         let loadedPersisted: PersistedLayout? = ioQueue.sync {
             guard let url = storageURL,
-                  let data = try? Data(contentsOf: url),
-                  let persisted = try? JSONDecoder().decode(PersistedLayout.self, from: data) else {
+                  fileManager.fileExists(atPath: url.path),
+                  let data = try? Data(contentsOf: url) else {
                 return nil
             }
-            return persisted
+            if let persisted = try? JSONDecoder().decode(PersistedLayout.self, from: data) {
+                return persisted
+            }
+            let timestamp = Int(Date().timeIntervalSince1970)
+            let backupURL = url.deletingLastPathComponent()
+                .appendingPathComponent("layout.corrupted.\(timestamp).json")
+            try? fileManager.copyItem(at: url, to: backupURL)
+            NSLog("[OldPad] Backed up unreadable layout.json to %@", backupURL.lastPathComponent)
+            return nil
         }
 
         if let persisted = loadedPersisted {
@@ -68,17 +76,14 @@ final class LayoutStore {
     }
 
     func reflow(state: LayoutState, itemsPerPage: Int) -> LayoutState {
+        let perPage = max(1, itemsPerPage)
+        let allItems = state.pages.flatMap { $0 }
         var newPages: [[LaunchpadItem]] = []
-        for page in state.pages {
-            var currentPage = page
-            while currentPage.count > itemsPerPage {
-                let slice = Array(currentPage.prefix(itemsPerPage))
-                newPages.append(slice)
-                currentPage = Array(currentPage.dropFirst(itemsPerPage))
-            }
-            if !currentPage.isEmpty {
-                newPages.append(currentPage)
-            }
+        var idx = 0
+        while idx < allItems.count {
+            let end = min(idx + perPage, allItems.count)
+            newPages.append(Array(allItems[idx..<end]))
+            idx = end
         }
         if newPages.isEmpty {
             newPages = [[]]

@@ -59,6 +59,24 @@ final class FolderOverlayView: NSView, NSTextFieldDelegate {
     override var acceptsFirstResponder: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
+    override func accessibilityRole() -> NSAccessibility.Role? { .group }
+    override func accessibilityLabel() -> String? { folder?.title ?? "Folder" }
+    override func accessibilityChildren() -> [Any]? {
+        guard !isHidden else { return [] }
+        let pageStart = currentPage * itemsPerPage
+        let pageEnd = min(pageStart + itemsPerPage, tiles.count)
+        var children: [Any] = [titleField]
+        if pageStart < pageEnd {
+            for tile in tiles[pageStart..<pageEnd] {
+                children.append(tile)
+            }
+        }
+        if !pageIndicator.isHidden {
+            children.append(pageIndicator)
+        }
+        return children
+    }
+
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard !isHidden else { return nil }
         let local = convert(point, from: superview)
@@ -113,7 +131,7 @@ final class FolderOverlayView: NSView, NSTextFieldDelegate {
         // Pure GPU-composited dark frosted folder shelf (locked 120Hz — no WindowServer blur stalls on open/close/swipe)
         panelView.wantsLayer = true
         panelView.layer?.backgroundColor = NSColor(calibratedRed: 0.11, green: 0.12, blue: 0.15, alpha: 0.72).cgColor
-        panelView.layer?.cornerRadius = 30
+        panelView.layer?.cornerRadius = 36
         panelView.layer?.cornerCurve = .continuous
         panelView.layer?.masksToBounds = true
         panelContainer.addSubview(panelView)
@@ -130,7 +148,7 @@ final class FolderOverlayView: NSView, NSTextFieldDelegate {
 
         borderLayer.borderWidth = 0.85
         borderLayer.borderColor = NSColor(calibratedWhite: 1.0, alpha: 0.22).cgColor
-        borderLayer.cornerRadius = 30
+        borderLayer.cornerRadius = 36
         borderLayer.cornerCurve = .continuous
         panelView.layer?.addSublayer(borderLayer)
 
@@ -342,6 +360,17 @@ final class FolderOverlayView: NSView, NSTextFieldDelegate {
         layoutTiles(animated: false)
     }
 
+    func updateLabelVisibility(animated: Bool) {
+        for tile in tiles {
+            tile.updateLabelVisibility(animated: animated && !isHidden)
+        }
+        for (_, cachedTiles) in tileCacheByFolderID {
+            for tile in cachedTiles where !tiles.contains(where: { $0 === tile }) {
+                tile.updateLabelVisibility(animated: false)
+            }
+        }
+    }
+
     func updateBadges() {
         for tile in tiles {
             tile.updateNotificationBadge()
@@ -366,6 +395,23 @@ final class FolderOverlayView: NSView, NSTextFieldDelegate {
         }
     }
 
+    func evictUnusedFolders(keeping validIDs: Set<UUID>) {
+        tileCacheByFolderID = tileCacheByFolderID.filter { validIDs.contains($0.key) }
+    }
+
+    func releaseCachedIcons() {
+        for (id, cachedTiles) in tileCacheByFolderID where id != folder?.id {
+            for tile in cachedTiles {
+                tile.releaseIconContents()
+            }
+        }
+        if isHidden {
+            for tile in tiles {
+                tile.releaseIconContents()
+            }
+        }
+    }
+
     private func rebuildTiles() {
         for tile in tiles {
             tile.removeFromSuperview()
@@ -377,6 +423,7 @@ final class FolderOverlayView: NSView, NSTextFieldDelegate {
            cached.count == folder.apps.count,
            zip(cached, folder.apps).allSatisfy({ $0.0.item == .app($0.1) }) {
             for tile in cached {
+                tile.restoreIconIfNeeded()
                 tile.setJiggling(isJiggling)
                 trackView.addSubview(tile)
                 tiles.append(tile)
@@ -384,6 +431,10 @@ final class FolderOverlayView: NSView, NSTextFieldDelegate {
         } else {
             for app in folder.apps {
                 let tile = ItemTileView(item: .app(app))
+                tile.onAccessibilityPress = { [weak self, weak tile] in
+                    guard let self, let tile, let app = tile.item.asApp else { return }
+                    self.onAppLaunched?(app, tile)
+                }
                 tile.setLightweightShadows(true)
                 tile.setJiggling(isJiggling)
                 trackView.addSubview(tile)

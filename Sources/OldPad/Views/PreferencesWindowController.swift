@@ -83,6 +83,7 @@ final class PreferencesWindowController: NSWindowController {
         win.titleVisibility = .hidden
         win.titlebarAppearsTransparent = true
         win.isMovableByWindowBackground = true
+        win.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         win.center()
         win.isReleasedWhenClosed = false
         self.init(window: win)
@@ -392,6 +393,9 @@ final class PreferencesWindowController: NSWindowController {
         stack.alignment = .leading
         stack.spacing = 12
 
+        let updateBtn = NSButton(title: "Check for Updates…", target: self, action: #selector(checkForUpdatesTapped))
+        updateBtn.bezelStyle = .rounded
+
         let card = makeCard(rows: [
             makeCardRow(
                 symbol: "power",
@@ -409,6 +413,12 @@ final class PreferencesWindowController: NSWindowController {
                 onHover: { [weak self] in
                     self?.previewView.show(.menuBar)
                 }
+            ),
+            makeCardRow(
+                symbol: "arrow.triangle.2.circlepath",
+                title: "Software Update",
+                subtitle: "Current version: v\(UpdateChecker.currentVersion)",
+                control: updateBtn
             )
         ])
         stack.addArrangedSubview(card)
@@ -588,6 +598,14 @@ final class PreferencesWindowController: NSWindowController {
         return row
     }
 
+    func setFloatingAboveLaunchpad(_ floating: Bool) {
+        if floating {
+            window?.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.mainMenuWindow)) + 3)
+        } else {
+            window?.level = .normal
+        }
+    }
+
     override func showWindow(_ sender: Any?) {
         appIconView.image = Self.loadAppIcon()
         syncFromSettings()
@@ -638,8 +656,10 @@ final class PreferencesWindowController: NSWindowController {
         let idx = gridPopup.indexOfSelectedItem
         guard GridPreset.all.indices.contains(idx) else { return }
         let preset = GridPreset.all[idx]
-        settings.setGrid(columns: preset.columns, rows: preset.rows)
-        previewView.show(.grid)
+        DispatchQueue.main.async { [weak self] in
+            self?.settings.setGrid(columns: preset.columns, rows: preset.rows)
+            self?.previewView.show(.grid)
+        }
     }
 
     @objc private func showLabelsToggled() {
@@ -720,6 +740,10 @@ final class PreferencesWindowController: NSWindowController {
         }
     }
 
+    @objc private func checkForUpdatesTapped() {
+        UpdateChecker.shared.checkForUpdates(presentAbove: window)
+    }
+
     @objc private func quitTapped() {
         NSApp.terminate(nil)
     }
@@ -730,7 +754,15 @@ final class PreferencesWindowController: NSWindowController {
         alert.informativeText = "All custom icon order and folders will be reset to the default layout."
         alert.addButton(withTitle: "Reset")
         alert.addButton(withTitle: "Cancel")
-        if alert.runModal() == .alertFirstButtonReturn {
+        alert.window.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.mainMenuWindow)) + 4)
+        alert.window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        if let parent = window {
+            alert.beginSheetModal(for: parent) { [weak self] response in
+                if response == .alertFirstButtonReturn {
+                    self?.onResetLayout?()
+                }
+            }
+        } else if alert.runModal() == .alertFirstButtonReturn {
             onResetLayout?()
         }
     }

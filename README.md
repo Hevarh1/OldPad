@@ -5,7 +5,7 @@
 
   **The classic macOS Launchpad, rebuilt natively in Swift for 120Hz ProMotion.**
 
-  Zero dependencies. ~750 KB binary. Real desktop blur, native Liquid Glass search, live notification badges, folders, and built-in clipboard history.
+  Zero dependencies. ~1.1 MB binary. Real desktop blur, native Liquid Glass search, live notification badges, folders, and built-in clipboard history.
 
   <p>
     <a href="https://github.com/Hevarh1/OldPad/releases/latest">
@@ -70,7 +70,7 @@ Newer macOS releases removed the classic fullscreen Launchpad. **OldPad** brings
 - **Native Live Clock Icon** — Reads Apple's real `ClockDockTile` artwork and updates the hour/minute hands live while OldPad is open.
 - **Liquid Glass Search Bar** — Uses `NSGlassEffectView` on macOS 26+ with automatic `NSVisualEffectView` fallback on macOS 14–15.
 - **Smooth Jiggle Mode & Safe Uninstall** — Hold `⌥ Option` or long-press any icon to rearrange or move user apps safely to Trash.
-- **Featherweight Footprint** — Zero external dependencies, unified 160px icon cache (capped at 12 MB), live `DispatchSource` app syncing, and `0.0%` idle CPU.
+- **Featherweight Footprint** — Zero external dependencies, unified icon cache (capped at 6 MB), live `DispatchSource` app syncing, and `0.0%` idle CPU.
 
 ---
 

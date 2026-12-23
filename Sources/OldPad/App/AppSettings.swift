@@ -170,10 +170,10 @@ final class AppSettings {
     var blurRadius: Double {
         get {
             if defaults.object(forKey: Keys.blurRadius) == nil { return 76.8 }
-            return max(10.0, min(90.0, defaults.double(forKey: Keys.blurRadius)))
+            return max(12.0, min(84.0, defaults.double(forKey: Keys.blurRadius)))
         }
         set {
-            defaults.set(newValue, forKey: Keys.blurRadius)
+            defaults.set(max(12.0, min(84.0, newValue)), forKey: Keys.blurRadius)
             notify(.appearance)
         }
     }
@@ -181,10 +181,10 @@ final class AppSettings {
     var backdropDim: Double {
         get {
             if defaults.object(forKey: Keys.backdropDim) == nil { return 0.54 }
-            return max(0.0, min(0.65, defaults.double(forKey: Keys.backdropDim)))
+            return max(0.0, min(0.60, defaults.double(forKey: Keys.backdropDim)))
         }
         set {
-            defaults.set(newValue, forKey: Keys.backdropDim)
+            defaults.set(max(0.0, min(0.60, newValue)), forKey: Keys.backdropDim)
             notify(.appearance)
         }
     }

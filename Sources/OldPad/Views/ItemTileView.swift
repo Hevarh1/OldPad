@@ -9,7 +9,7 @@ final class ItemTileView: NSView {
     private let mergeRingLayer = CALayer()
     private let focusRingLayer = CALayer()
     private let iconLayer = CALayer()
-    private let liveClockLayer = LiveClockIconLayer()
+    private var liveClockLayer: LiveClockIconLayer?
     private let folderPreviewLayer = FolderPreviewLayer()
     private let labelLayer = CATextLayer()
     private let notificationBadgeLayer = CALayer()
@@ -21,6 +21,8 @@ final class ItemTileView: NSView {
     private(set) var isMergeTarget = false
     private(set) var isKeyboardFocused = false
     private var iconSize: CGFloat = 92
+    private var lastBadgeLayoutSize: CGFloat = -1
+    private var lastFontLayoutSize: CGFloat = -1
 
     var isDeleteBadgeHit: ((NSPoint) -> Bool)? {
         return { [weak self] point in
@@ -48,6 +50,17 @@ final class ItemTileView: NSView {
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    var onAccessibilityPress: (() -> Void)?
+
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { .button }
+    override func accessibilityLabel() -> String? { item.displayName }
+    override func accessibilityPerformPress() -> Bool {
+        guard let onAccessibilityPress else { return false }
+        onAccessibilityPress()
+        return true
     }
 
     override var isFlipped: Bool { false }
@@ -84,9 +97,6 @@ final class ItemTileView: NSView {
 
         folderPreviewLayer.isHidden = true
         jiggleContainer.addSublayer(folderPreviewLayer)
-
-        liveClockLayer.isHidden = true
-        jiggleContainer.addSublayer(liveClockLayer)
 
         // Red notification badge pill at top-right of icon
         notificationBadgeLayer.backgroundColor = NSColor(calibratedRed: 1.0, green: 0.23, blue: 0.19, alpha: 1.0).cgColor
@@ -168,7 +178,7 @@ final class ItemTileView: NSView {
 
         jiggleContainer.frame = iconFrame
         iconLayer.frame = jiggleContainer.bounds
-        liveClockLayer.frame = jiggleContainer.bounds
+        liveClockLayer?.frame = jiggleContainer.bounds
         folderPreviewLayer.frame = jiggleContainer.bounds
         layoutNotificationBadge()
 
@@ -181,28 +191,35 @@ final class ItemTileView: NSView {
         focusRingLayer.frame = focusFrame
         focusRingLayer.cornerRadius = focusFrame.width * 0.24
 
-        labelLayer.isHidden = !showLabels
-        labelLayer.frame = CGRect(x: 2, y: blockBottom, width: bounds.width - 4, height: labelHeight)
+        labelLayer.isHidden = false
+        labelLayer.opacity = showLabels ? 1.0 : 0.0
+        labelLayer.frame = CGRect(x: 2, y: blockBottom, width: bounds.width - 4, height: 20)
 
         // Position delete badge at top-left corner of the icon & draw geometrically centered ×
         let badgeSize: CGFloat = 24
         deleteBadgeLayer.frame = CGRect(x: -6, y: iconSize - badgeSize + 6, width: badgeSize, height: badgeSize)
-        deleteBadgeLayer.cornerRadius = badgeSize / 2.0
-        deleteBadgeLayer.shadowPath = CGPath(ellipseIn: deleteBadgeLayer.bounds, transform: nil)
+        if lastBadgeLayoutSize != badgeSize {
+            lastBadgeLayoutSize = badgeSize
+            deleteBadgeLayer.cornerRadius = badgeSize / 2.0
+            deleteBadgeLayer.shadowPath = CGPath(ellipseIn: deleteBadgeLayer.bounds, transform: nil)
 
-        deleteCrossLayer.frame = deleteBadgeLayer.bounds
-        let center = badgeSize / 2.0
-        let arm: CGFloat = 4.2
-        let path = CGMutablePath()
-        path.move(to: CGPoint(x: center - arm, y: center - arm))
-        path.addLine(to: CGPoint(x: center + arm, y: center + arm))
-        path.move(to: CGPoint(x: center + arm, y: center - arm))
-        path.addLine(to: CGPoint(x: center - arm, y: center + arm))
-        deleteCrossLayer.path = path
+            deleteCrossLayer.frame = deleteBadgeLayer.bounds
+            let center = badgeSize / 2.0
+            let arm: CGFloat = 4.2
+            let path = CGMutablePath()
+            path.move(to: CGPoint(x: center - arm, y: center - arm))
+            path.addLine(to: CGPoint(x: center + arm, y: center + arm))
+            path.move(to: CGPoint(x: center + arm, y: center - arm))
+            path.addLine(to: CGPoint(x: center - arm, y: center + arm))
+            deleteCrossLayer.path = path
+        }
 
-        let fontSize = max(11.5, min(13.5, iconSize * 0.135))
-        labelLayer.fontSize = fontSize
-        labelLayer.font = NSFont.systemFont(ofSize: fontSize, weight: .regular)
+        let fontSize = (max(11.5, min(13.5, iconSize * 0.135)) * 2.0).rounded() / 2.0
+        if abs(lastFontLayoutSize - fontSize) >= 0.5 {
+            lastFontLayoutSize = fontSize
+            labelLayer.fontSize = fontSize
+            labelLayer.font = NSFont.systemFont(ofSize: fontSize, weight: .regular)
+        }
 
         CATransaction.commit()
     }
@@ -216,11 +233,14 @@ final class ItemTileView: NSView {
             folderPreviewLayer.isHidden = true
             let useLiveClock = (app.bundleID == "com.apple.clock") && LiveClockIconLayer.hasNativeDial
             iconLayer.isHidden = useLiveClock
-            liveClockLayer.isHidden = !useLiveClock
             if useLiveClock {
-                liveClockLayer.startTicking()
+                let clockLayer = ensureLiveClockLayer()
+                clockLayer.isHidden = false
+                clockLayer.frame = jiggleContainer.bounds
+                clockLayer.startTicking()
             } else {
-                liveClockLayer.stopTicking()
+                liveClockLayer?.isHidden = true
+                liveClockLayer?.stopTicking()
                 if loadIcon {
                     let cache = IconCache.shared
                     if let cached = cache.cachedIcon(for: app.path, size: 128) {
@@ -239,8 +259,8 @@ final class ItemTileView: NSView {
             }
         case .folder(let folder):
             iconLayer.isHidden = true
-            liveClockLayer.isHidden = true
-            liveClockLayer.stopTicking()
+            liveClockLayer?.isHidden = true
+            liveClockLayer?.stopTicking()
             folderPreviewLayer.isHidden = false
             if loadIcon {
                 folderPreviewLayer.update(with: folder.apps, iconCache: .shared)
@@ -249,7 +269,9 @@ final class ItemTileView: NSView {
             }
         }
 
-        labelLayer.isHidden = !AppSettings.shared.showAppLabels
+        let showLabels = AppSettings.shared.showAppLabels
+        labelLayer.isHidden = false
+        labelLayer.opacity = showLabels ? 1.0 : 0.0
         updateNotificationBadge()
         updateDeleteBadgeVisibility(animated: false)
     }
@@ -259,12 +281,79 @@ final class ItemTileView: NSView {
         needsLayout = true
     }
 
+    func updateLabelVisibility(animated: Bool) {
+        let showLabels = AppSettings.shared.showAppLabels
+        guard animated, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+            needsLayout = true
+            layoutSubtreeIfNeeded()
+            return
+        }
+
+        let targetOpacity: Float = showLabels ? 1.0 : 0.0
+        let oldIconFrame = jiggleContainer.frame
+        let oldScale = oldIconFrame.width > 0 ? oldIconFrame.width : 1.0
+        let oldLabelY = labelLayer.position.y
+        let oldLabelOpacity = labelLayer.presentation()?.opacity ?? labelLayer.opacity
+
+        // Apply final geometry with actions disabled so hit-testing stays accurate
+        needsLayout = true
+        layoutSubtreeIfNeeded()
+
+        let newIconFrame = jiggleContainer.frame
+        let scaleRatio = oldScale / max(newIconFrame.width, 1.0)
+        let dx = oldIconFrame.midX - newIconFrame.midX
+        let dy = oldIconFrame.midY - newIconFrame.midY
+        let timing = CAMediaTimingFunction(controlPoints: 0.2, 0.9, 0.25, 1.0)
+        let duration: CFTimeInterval = 0.28
+
+        var startTransform = CATransform3DMakeTranslation(dx, dy, 0)
+        startTransform = CATransform3DScale(startTransform, scaleRatio, scaleRatio, 1.0)
+
+        let iconAnim = CABasicAnimation(keyPath: "transform")
+        iconAnim.fromValue = startTransform
+        iconAnim.toValue = CATransform3DIdentity
+        iconAnim.duration = duration
+        iconAnim.timingFunction = timing
+        jiggleContainer.add(iconAnim, forKey: "labelToggleIcon")
+
+        let labelFade = CABasicAnimation(keyPath: "opacity")
+        labelFade.fromValue = oldLabelOpacity
+        labelFade.toValue = targetOpacity
+        labelFade.duration = showLabels ? 0.24 : 0.16
+        labelFade.timingFunction = CAMediaTimingFunction(name: showLabels ? .easeOut : .easeIn)
+        labelLayer.add(labelFade, forKey: "labelToggleFade")
+
+        let labelSlide = CABasicAnimation(keyPath: "position.y")
+        labelSlide.fromValue = oldLabelY
+        labelSlide.toValue = labelLayer.position.y
+        labelSlide.duration = duration
+        labelSlide.timingFunction = timing
+        labelLayer.add(labelSlide, forKey: "labelToggleSlide")
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        labelLayer.isHidden = false
+        labelLayer.opacity = targetOpacity
+        CATransaction.commit()
+    }
+
+    private func ensureLiveClockLayer() -> LiveClockIconLayer {
+        if let existing = liveClockLayer {
+            return existing
+        }
+        let clock = LiveClockIconLayer()
+        clock.frame = jiggleContainer.bounds
+        jiggleContainer.insertSublayer(clock, below: notificationBadgeLayer)
+        liveClockLayer = clock
+        return clock
+    }
+
     func setClockTicking(_ ticking: Bool) {
         if case .app(let app) = item, app.bundleID == "com.apple.clock", LiveClockIconLayer.hasNativeDial {
             if ticking {
-                liveClockLayer.startTicking()
+                ensureLiveClockLayer().startTicking()
             } else {
-                liveClockLayer.stopTicking()
+                liveClockLayer?.stopTicking()
             }
         }
     }
@@ -334,8 +423,9 @@ final class ItemTileView: NSView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         contentLayer.transform = CATransform3DMakeScale(scale, scale, 1.0)
-        iconLayer.shadowOpacity = lifted ? 0.44 : 0.26
-        iconLayer.shadowRadius = lifted ? 16 : 7
+        // Keep resting tiles shadow-free (macOS icons bake their own shadow) to avoid per-frame GPU blur.
+        iconLayer.shadowOpacity = lifted ? 0.36 : 0.0
+        iconLayer.shadowRadius = lifted ? 14 : 0
         CATransaction.commit()
     }
 

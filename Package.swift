@@ -24,6 +24,14 @@ let package = Package(
                 .linkedFramework("ServiceManagement"),
                 .linkedFramework("UniformTypeIdentifiers")
             ]
+        ),
+        .testTarget(
+            name: "OldPadTests",
+            dependencies: ["OldPad"],
+            path: "Tests/OldPadTests",
+            swiftSettings: [
+                .swiftLanguageMode(.v5)
+            ]
         )
     ]
 )

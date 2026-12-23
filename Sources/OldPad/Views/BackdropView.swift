@@ -66,7 +66,7 @@ final class BackdropView: NSView {
     func updateDimAmount(_ dim: Double) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        tintView.layer?.backgroundColor = NSColor(calibratedRed: 0.04, green: 0.05, blue: 0.08, alpha: CGFloat(max(0.0, min(0.75, dim)))).cgColor
+        tintView.layer?.backgroundColor = NSColor(calibratedRed: 0.04, green: 0.05, blue: 0.08, alpha: CGFloat(max(0.0, min(0.60, dim)))).cgColor
         CATransaction.commit()
     }
 

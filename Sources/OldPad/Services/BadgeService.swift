@@ -157,8 +157,15 @@ final class BadgeService {
             return [:]
         }
 
+        let timeoutWork = DispatchWorkItem {
+            if process.isRunning {
+                process.terminate()
+            }
+        }
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 2.0, execute: timeoutWork)
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
+        timeoutWork.cancel()
 
         guard let output = String(data: data, encoding: .utf8), !output.isEmpty else {
             return [:]

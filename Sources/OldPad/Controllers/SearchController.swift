@@ -5,12 +5,12 @@ final class SearchController {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return apps }
 
-        let needle = trimmed.lowercased()
+        let needle = trimmed.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
         var scored: [(app: AppItem, score: Int)] = []
 
         for app in apps {
-            let name = app.name.lowercased()
-            let bundle = app.bundleID.lowercased()
+            let name = app.name.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
+            let bundle = app.bundleID.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
 
             if let score = matchScore(needle: needle, name: name, bundle: bundle) {
                 scored.append((app, score))

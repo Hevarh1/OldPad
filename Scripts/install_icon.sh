@@ -11,16 +11,16 @@ OUT_PNG="$ROOT_DIR/Resources/AppIcon.png"
 OUT_ICNS="$ROOT_DIR/Resources/AppIcon.icns"
 
 echo "Removing white background and centering to macOS Dock proportions..."
-swift -e "
+SRC_JPG="$SRC_JPG" OUT_PNG="$OUT_PNG" swift -e '
 import AppKit
 import CoreGraphics
 
-let srcURL = URL(fileURLWithPath: \"$SRC_JPG\")
-let outPNG = URL(fileURLWithPath: \"$OUT_PNG\")
+let srcURL = URL(fileURLWithPath: ProcessInfo.processInfo.environment["SRC_JPG"]!)
+let outPNG = URL(fileURLWithPath: ProcessInfo.processInfo.environment["OUT_PNG"]!)
 
 guard let img = NSImage(contentsOf: srcURL),
       let cg = img.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
-    fatalError(\"Failed to load source image\")
+    fatalError("Failed to load source image")
 }
 
 let size = 1024
@@ -30,7 +30,7 @@ let bpr = size * bpp
 var pixels = [UInt8](repeating: 0, count: size * bpr)
 
 guard let ctx = CGContext(data: &pixels, width: size, height: size, bitsPerComponent: 8, bytesPerRow: bpr, space: colorSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
-    fatalError(\"Failed to create context\")
+    fatalError("Failed to create context")
 }
 ctx.interpolationQuality = .high
 ctx.draw(cg, in: CGRect(x: 0, y: 0, width: size, height: size))
@@ -76,10 +76,10 @@ for y in 0..<size {
 }
 
 guard let trimmedSrc = ctx.makeImage()?.cropping(to: CGRect(x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1)) else {
-    fatalError(\"Crop failed\")
+    fatalError("Crop failed")
 }
 guard let finalCtx = CGContext(data: nil, width: size, height: size, bitsPerComponent: 8, bytesPerRow: 0, space: colorSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
-    fatalError(\"Final ctx failed\")
+    fatalError("Final ctx failed")
 }
 finalCtx.interpolationQuality = .high
 let iconDrawSize: CGFloat = 840
@@ -88,11 +88,11 @@ finalCtx.draw(trimmedSrc, in: CGRect(x: offset, y: offset, width: iconDrawSize, 
 
 guard let finalCG = finalCtx.makeImage(),
       let data = NSBitmapImageRep(cgImage: finalCG).representation(using: .png, properties: [:]) else {
-    fatalError(\"Encode failed\")
+    fatalError("Encode failed")
 }
 try data.write(to: outPNG)
-print(\"Saved transparent PNG: \(outPNG.path)\")
-"
+print("Saved transparent PNG: \(outPNG.path)")
+'
 
 echo "Building AppIcon.icns..."
 ICONSET="/tmp/OldPad.iconset"

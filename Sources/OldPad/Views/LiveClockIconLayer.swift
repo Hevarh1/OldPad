@@ -69,24 +69,38 @@ final class LiveClockIconLayer: CALayer {
         reloadAppearanceAssetsIfNeeded()
     }
 
+    private static var cachedAssets: [Bool: (face: CGImage?, hour: CGImage?, minute: CGImage?)] = [:]
+
     func reloadAppearanceAssetsIfNeeded(force: Bool = false) {
         let isDark = Self.isSystemDark
         guard force || lastIsDark != isDark else { return }
         lastIsDark = isDark
 
-        let appearance = NSAppearance(named: isDark ? .darkAqua : .aqua) ?? NSAppearance.currentDrawing()
-        let tint: NSColor = isDark ? NSColor(calibratedWhite: 0.96, alpha: 1.0) : NSColor(calibratedWhite: 0.08, alpha: 1.0)
+        let assets: (face: CGImage?, hour: CGImage?, minute: CGImage?)
+        if !force, let cached = Self.cachedAssets[isDark] {
+            assets = cached
+        } else {
+            let appearance = NSAppearance(named: isDark ? .darkAqua : .aqua) ?? NSAppearance.currentDrawing()
+            let tint: NSColor = isDark ? NSColor(calibratedWhite: 0.96, alpha: 1.0) : NSColor(calibratedWhite: 0.08, alpha: 1.0)
+            let loaded = (
+                face: Self.loadCGImage(named: "ClockFace", appearance: appearance, tint: nil),
+                hour: Self.loadCGImage(named: "HourHand", appearance: appearance, tint: tint),
+                minute: Self.loadCGImage(named: "MinuteHand", appearance: appearance, tint: tint)
+            )
+            Self.cachedAssets[isDark] = loaded
+            assets = loaded
+        }
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
 
-        if let faceImg = Self.loadCGImage(named: "ClockFace", appearance: appearance, tint: nil) {
+        if let faceImg = assets.face {
             dialImageLayer.contents = faceImg
         }
-        if let hourImg = Self.loadCGImage(named: "HourHand", appearance: appearance, tint: tint) {
+        if let hourImg = assets.hour {
             hourHandLayer.contents = hourImg
         }
-        if let minImg = Self.loadCGImage(named: "MinuteHand", appearance: appearance, tint: tint) {
+        if let minImg = assets.minute {
             minuteHandLayer.contents = minImg
         }
 

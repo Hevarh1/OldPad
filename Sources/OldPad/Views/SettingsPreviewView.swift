@@ -18,7 +18,7 @@ final class SettingsPreviewView: NSView {
 
     private struct SampleApp {
         let name: String
-        let icon: NSImage
+        let iconCG: CGImage?
         let badge: String?
     }
 
@@ -27,6 +27,8 @@ final class SettingsPreviewView: NSView {
     private let captionLabel = NSTextField(labelWithString: "")
     private var timer: Timer?
     private var phase: Bool = false
+    private var windowCloseObserver: NSObjectProtocol?
+    private var windowBecomeKeyObserver: NSObjectProtocol?
 
     private let wallpaperImage: NSImage?
     private let wallpaperCI: CIImage?
@@ -56,7 +58,8 @@ final class SettingsPreviewView: NSView {
     }
 
     deinit {
-        timer?.invalidate()
+        stopTimer()
+        removeWindowObservers()
     }
 
     private func setup() {
@@ -105,10 +108,62 @@ final class SettingsPreviewView: NSView {
         render()
     }
 
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        removeWindowObservers()
+        guard let window else {
+            stopTimer()
+            return
+        }
+        windowCloseObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.willCloseNotification,
+            object: window,
+            queue: .main
+        ) { [weak self] _ in
+            self?.stopTimer()
+        }
+        windowBecomeKeyObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.didBecomeKeyNotification,
+            object: window,
+            queue: .main
+        ) { [weak self] _ in
+            self?.startTimer()
+        }
+        if window.isVisible {
+            startTimer()
+        } else {
+            stopTimer()
+        }
+    }
+
+    private func removeWindowObservers() {
+        if let obs = windowCloseObserver {
+            NotificationCenter.default.removeObserver(obs)
+            windowCloseObserver = nil
+        }
+        if let obs = windowBecomeKeyObserver {
+            NotificationCenter.default.removeObserver(obs)
+            windowBecomeKeyObserver = nil
+        }
+    }
+
+    private func stopTimer() {
+        timer?.invalidate()
+        timer = nil
+    }
+
     private func startTimer() {
+        guard window?.isVisible == true else {
+            stopTimer()
+            return
+        }
         timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
             guard let self else { return }
+            guard self.window?.isVisible == true else {
+                self.stopTimer()
+                return
+            }
             self.phase.toggle()
             // Only re-render looping modes; slider/grid modes stay rock-solid
             switch self.currentMode {
@@ -197,8 +252,9 @@ final class SettingsPreviewView: NSView {
             let url = URL(fileURLWithPath: path)
             let name = url.deletingPathExtension().lastPathComponent
             let icon = NSWorkspace.shared.icon(forFile: path)
-            icon.size = NSSize(width: 128, height: 128)
-            result.append(SampleApp(name: name, icon: icon, badge: badge))
+            var proposed = NSRect(x: 0, y: 0, width: 128, height: 128)
+            let cg = icon.cgImage(forProposedRect: &proposed, context: nil, hints: nil)
+            result.append(SampleApp(name: name, iconCG: cg, badge: badge))
         }
         return result
     }
@@ -228,17 +284,20 @@ final class SettingsPreviewView: NSView {
 
     private func render() {
         switch currentMode {
-        case .hotkey, .hotCorner, .pinch, .labels, .badges, .grid:
+        case .hotkey, .hotCorner, .pinch, .labels, .badges:
             let fade = CATransition()
             fade.type = .fade
-            fade.duration = 0.28
+            fade.duration = 0.22
             fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
             stageLayer.add(fade, forKey: "smoothTransition")
         default:
             stageLayer.removeAnimation(forKey: "smoothTransition")
         }
 
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         stageLayer.sublayers?.forEach { $0.removeFromSuperlayer() }
+        defer { CATransaction.commit() }
         let w = stageLayer.bounds.width
         let h = stageLayer.bounds.height
         guard w > 0, h > 0 else { return }
@@ -431,8 +490,7 @@ final class SettingsPreviewView: NSView {
                 iconLayer.contentsScale = scale
                 iconLayer.minificationFilter = .trilinear
                 iconLayer.magnificationFilter = .trilinear
-                var proposed = NSRect(x: 0, y: 0, width: iconSize * scale, height: iconSize * scale)
-                iconLayer.contents = app.icon.cgImage(forProposedRect: &proposed, context: nil, hints: nil)
+                iconLayer.contents = app.iconCG
                 screen.addSublayer(iconLayer)
 
                 if showBadges, let badgeText = app.badge {
@@ -459,10 +517,6 @@ final class SettingsPreviewView: NSView {
                     label.alignmentMode = .center
                     label.truncationMode = .end
                     label.foregroundColor = NSColor.white.cgColor
-                    label.shadowColor = NSColor.black.cgColor
-                    label.shadowOpacity = 0.7
-                    label.shadowRadius = 1.5
-                    label.shadowOffset = CGSize(width: 0, height: -0.5)
                     label.contentsScale = scale
                     label.bounds = CGRect(x: 0, y: 0, width: cellW - 2, height: 11)
                     label.position = CGPoint(x: x, y: y - iconSize * 0.5 - 6)

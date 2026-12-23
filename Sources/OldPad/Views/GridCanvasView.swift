@@ -80,6 +80,13 @@ final class GridCanvasView: NSView {
 
     override var acceptsFirstResponder: Bool { true }
 
+    override func accessibilityRole() -> NSAccessibility.Role? { .group }
+    override func accessibilityLabel() -> String? { "Launchpad Applications" }
+    override func accessibilityChildren() -> [Any]? {
+        guard currentPage < pages.count else { return [] }
+        return pages[currentPage].compactMap { tileViewsByID[$0.id] }
+    }
+
     override func layout() {
         super.layout()
         trackView.frame = bounds
@@ -117,10 +124,12 @@ final class GridCanvasView: NSView {
         mouseDownPoint = nil
     }
 
-    func updateGridDimensions(columns: Int, rows: Int) {
+    func updateGridDimensions(columns: Int, rows: Int, relayout: Bool = true) {
         self.columns = columns
         self.rows = rows
-        layoutPages(animated: false)
+        if relayout {
+            layoutPages(animated: false)
+        }
     }
 
     func setItems(pages: [[LaunchpadItem]], isSearchMode: Bool, preservePage: Bool = true, animated: Bool = false) {
@@ -164,6 +173,16 @@ final class GridCanvasView: NSView {
                     existing.resetTransientVisuals()
                 } else {
                     let tile = ItemTileView(item: item, loadIcon: isNearCurrent)
+                    tile.onAccessibilityPress = { [weak self, weak tile] in
+                        guard let self, let tile else { return }
+                        switch tile.item {
+                        case .app(let app):
+                            self.onAppClicked?(app, tile)
+                        case .folder(let folder):
+                            let offsetX = -CGFloat(self.currentPage) * self.bounds.width
+                            self.onFolderClicked?(folder, NSRect(x: tile.frame.origin.x + offsetX, y: tile.frame.origin.y, width: tile.frame.width, height: tile.frame.height))
+                        }
+                    }
                     tile.isHidden = !isNearCurrent
                     trackView.addSubview(tile)
                     tileViewsByID[item.id] = tile
@@ -245,6 +264,18 @@ final class GridCanvasView: NSView {
             tile.refreshIcon()
         }
         layoutPages(animated: false)
+    }
+
+    func updateLabelVisibility(animated: Bool) {
+        let visibleIDs: Set<String>
+        if currentPage < pages.count {
+            visibleIDs = Set(pages[currentPage].map(\.id))
+        } else {
+            visibleIDs = []
+        }
+        for (id, tile) in tileViewsByID {
+            tile.updateLabelVisibility(animated: animated && visibleIDs.contains(id))
+        }
     }
 
     func updateBadges() {
@@ -534,45 +565,65 @@ final class GridCanvasView: NSView {
             ? CAMediaTimingFunction(controlPoints: 0.16, 1.0, 0.3, 1.0)
             : CAMediaTimingFunction(controlPoints: 0.2, 0.9, 0.25, 1.0)
 
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+
         for (pageIndex, page) in pages.enumerated() {
+            let isCurrent = (pageIndex == currentPage)
+            let isNearCurrent = abs(pageIndex - currentPage) <= 1
+
             for (itemIndex, item) in page.enumerated() {
                 guard let tile = tileViewsByID[item.id], tile !== draggedTile else { continue }
                 let targetFrame = frameForSlot(page: pageIndex, index: itemIndex)
 
-                if skipIDs.contains(item.id) {
-                    CATransaction.begin()
-                    CATransaction.setDisableActions(true)
+                // Only animate the visible current page; snap adjacent/hidden pages with zero animation overhead.
+                if !isCurrent || skipIDs.contains(item.id) {
                     tile.layer?.removeAnimation(forKey: "tileReflow")
                     tile.frame = targetFrame
-                    CATransaction.commit()
+                    tile.isHidden = !isNearCurrent
                     continue
                 }
 
                 let targetPos = CGPoint(x: targetFrame.origin.x, y: targetFrame.origin.y)
-
                 if let layer = tile.layer {
                     let currentPos = layer.presentation()?.position ?? layer.position
                     let dx = abs(targetPos.x - currentPos.x)
                     let dy = abs(targetPos.y - currentPos.y)
+                    let sizeChanged = abs(tile.frame.width - targetFrame.width) > 0.5 || abs(tile.frame.height - targetFrame.height) > 0.5
 
-                    if dx > 0.5 || dy > 0.5 || tile.frame.size != targetFrame.size {
-                        CATransaction.begin()
-                        CATransaction.setDisableActions(true)
+                    if dx > 0.5 || dy > 0.5 || sizeChanged {
+                        let oldCenter = CGPoint(x: tile.frame.midX, y: tile.frame.midY)
+                        let oldWidth = tile.frame.width
                         tile.frame = targetFrame
-                        CATransaction.commit()
+                        tile.isHidden = false
 
-                        let anim = CABasicAnimation(keyPath: "position")
-                        anim.fromValue = currentPos
-                        anim.toValue = targetPos
-                        anim.duration = duration
-                        anim.timingFunction = timing
-                        layer.add(anim, forKey: "tileReflow")
+                        if sizeChanged && oldWidth > 1 && targetFrame.width > 1 {
+                            let scale = oldWidth / targetFrame.width
+                            let newCenter = CGPoint(x: targetFrame.midX, y: targetFrame.midY)
+                            var fromTransform = CATransform3DMakeTranslation(oldCenter.x - newCenter.x, oldCenter.y - newCenter.y, 0)
+                            fromTransform = CATransform3DScale(fromTransform, scale, scale, 1.0)
+                            let anim = CABasicAnimation(keyPath: "transform")
+                            anim.fromValue = fromTransform
+                            anim.toValue = CATransform3DIdentity
+                            anim.duration = duration
+                            anim.timingFunction = timing
+                            layer.add(anim, forKey: "tileReflow")
+                        } else {
+                            let anim = CABasicAnimation(keyPath: "position")
+                            anim.fromValue = currentPos
+                            anim.toValue = targetPos
+                            anim.duration = duration
+                            anim.timingFunction = timing
+                            layer.add(anim, forKey: "tileReflow")
+                        }
                     }
                 } else {
                     tile.frame = targetFrame
                 }
             }
         }
+
+        CATransaction.commit()
     }
 
     // MARK: - Trackpad / Scroll-Wheel Pagination

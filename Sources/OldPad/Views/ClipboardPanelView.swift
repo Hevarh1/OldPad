@@ -38,6 +38,7 @@ final class ClipboardPanelView: NSView, NSTableViewDataSource, NSTableViewDelega
     var onSelectEntry: ((ClipboardEntry) -> Void)?
     var onDeleteEntry: ((UUID) -> Void)?
     var onClearAll: (() -> Void)?
+    var onClearSince: ((Date) -> Void)?
     var onDismiss: (() -> Void)?
 
     var isSearchFocused: Bool {
@@ -475,17 +476,17 @@ final class ClipboardPanelView: NSView, NSTableViewDataSource, NSTableViewDelega
 
     @objc private func clearToday() {
         let start = Calendar.current.startOfDay(for: Date())
-        ClipboardHistoryService.shared.clearSince(start)
+        onClearSince?(start)
     }
 
     @objc private func clearLast7Days() {
         guard let since = Calendar.current.date(byAdding: .day, value: -7, to: Date()) else { return }
-        ClipboardHistoryService.shared.clearSince(since)
+        onClearSince?(since)
     }
 
     @objc private func clearLast30Days() {
         guard let since = Calendar.current.date(byAdding: .day, value: -30, to: Date()) else { return }
-        ClipboardHistoryService.shared.clearSince(since)
+        onClearSince?(since)
     }
 
     @objc private func clearAllConfirmed() {

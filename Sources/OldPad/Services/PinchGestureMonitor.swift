@@ -47,6 +47,7 @@ final class PinchGestureMonitor {
     private typealias MTDeviceStartFn = @convention(c) (MTDeviceRef, Int32) -> Int32
     private typealias MTDeviceStopFn = @convention(c) (MTDeviceRef) -> Int32
 
+    private static let instanceLock = NSLock()
     private static var activeInstance: PinchGestureMonitor?
 
     private var frameworkHandle: UnsafeMutableRawPointer?
@@ -70,7 +71,10 @@ final class PinchGestureMonitor {
     var onMissionControlSwipe: (() -> Void)?
 
     private static let contactCallback: MTContactCallback = { _, rawTouches, count, timestamp, _ in
-        guard let monitor = PinchGestureMonitor.activeInstance,
+        instanceLock.lock()
+        let monitor = PinchGestureMonitor.activeInstance
+        instanceLock.unlock()
+        guard let monitor,
               let rawTouches,
               count > 0 else {
             return 0
@@ -123,7 +127,9 @@ final class PinchGestureMonitor {
         guard count > 0 else { return }
 
         deviceList = cfList
+        Self.instanceLock.lock()
         PinchGestureMonitor.activeInstance = self
+        Self.instanceLock.unlock()
         resetGestureState()
 
         var startedDevices: [MTDeviceRef] = []
@@ -150,9 +156,11 @@ final class PinchGestureMonitor {
         devices.removeAll()
         deviceList = nil
 
+        Self.instanceLock.lock()
         if PinchGestureMonitor.activeInstance === self {
             PinchGestureMonitor.activeInstance = nil
         }
+        Self.instanceLock.unlock()
         resetGestureState()
     }
 
@@ -177,15 +185,15 @@ final class PinchGestureMonitor {
         }
 
         if activeCount < 3 {
+            stateLock.lock()
             if swipeStartCentroid != nil || minSpread != nil || hasFiredForGesture {
-                stateLock.lock()
                 minSpread = nil
                 peakSpread = 0
                 swipeStartCentroid = nil
                 swipeFingerCount = 0
                 hasFiredForGesture = false
-                stateLock.unlock()
             }
+            stateLock.unlock()
             return
         }
 

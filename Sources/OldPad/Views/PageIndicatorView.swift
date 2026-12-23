@@ -11,6 +11,11 @@ final class PageIndicatorView: NSView {
     private let dotDiameter: CGFloat = 7.5
     private let dotSpacing: CGFloat = 12.0
 
+    override func isAccessibilityElement() -> Bool { pageCount > 1 }
+    override func accessibilityRole() -> NSAccessibility.Role? { .group }
+    override func accessibilityLabel() -> String? { "Pages" }
+    override func accessibilityValue() -> Any? { "Page \(currentPage + 1) of \(pageCount)" }
+
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true

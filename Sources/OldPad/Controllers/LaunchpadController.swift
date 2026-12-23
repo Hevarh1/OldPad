@@ -33,6 +33,8 @@ final class LaunchpadController {
     private let settings = AppSettings.shared
 
     var onOpenPreferences: (() -> Void)?
+    var shouldHideOnResignKey: (() -> Bool)?
+    var onVisibilityChanged: ((Bool) -> Void)?
 
     init() {
         setupObservers()
@@ -92,7 +94,6 @@ final class LaunchpadController {
             if self.isVisible {
                 self.hide(animated: false)
             }
-            WallpaperService.shared.invalidateCache()
             self.refreshWallpaperIfNeeded(animated: false)
         }
 
@@ -122,7 +123,6 @@ final class LaunchpadController {
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            WallpaperService.shared.invalidateCache()
             self?.resizeToActiveScreen()
         }
     }
@@ -195,6 +195,9 @@ final class LaunchpadController {
             queue: .main
         ) { [weak self] _ in
             guard let self, self.isVisible else { return }
+            if self.shouldHideOnResignKey?() == false {
+                return
+            }
             self.hide(animated: false)
         }
         self.window = win
@@ -353,6 +356,10 @@ final class LaunchpadController {
             self?.clipboardService.clearAll()
         }
 
+        clipboardPanel.onClearSince = { [weak self] date in
+            self?.clipboardService.clearSince(date)
+        }
+
         clipboardPanel.onDismiss = { [weak self] in
             self?.clipboardPanel.dismiss()
         }
@@ -494,6 +501,7 @@ final class LaunchpadController {
 
         let wasHidden = !isVisible
         isVisible = true
+        onVisibilityChanged?(true)
         idleTrimWorkItem?.cancel()
         idleTrimWorkItem = nil
         backdropView.setActive(true)
@@ -503,7 +511,7 @@ final class LaunchpadController {
         folderOverlay.setClockTicking(true)
 
         window.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        NSApp.activate()
         window.makeFirstResponder(gridCanvas)
 
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
@@ -570,6 +578,7 @@ final class LaunchpadController {
         searchBar.unfocus()
 
         isVisible = false
+        onVisibilityChanged?(false)
         BadgeService.shared.stopPolling()
         gridCanvas.setClockTicking(false)
         folderOverlay.setClockTicking(false)
@@ -661,6 +670,12 @@ final class LaunchpadController {
                 self.layoutState = state
                 self.pushGridItems(preservePage: !initial, animated: !initial && self.isVisible)
 
+                // Evict cached folder overlays that no longer exist
+                let validFolderIDs = Set(self.layoutState.pages.flatMap { page in
+                    page.compactMap { $0.asFolder?.id }
+                })
+                self.folderOverlay.evictUnusedFolders(keeping: validFolderIDs)
+
                 // Keep open folder overlay in sync if an app inside it was deleted or changed
                 if let activeFolderID = self.openFolderID {
                     if let found = self.layoutState.folder(withID: activeFolderID) {
@@ -689,8 +704,9 @@ final class LaunchpadController {
         let work = DispatchWorkItem { [weak self] in
             guard let self, !self.isVisible else { return }
             // Keep current page icon contents hot for instant reopen,
-            // while releasing off-page icons, duplicate NSCache entries, and empty malloc pages.
+            // while releasing off-page icons, cached folder icons, duplicate NSCache entries, and empty malloc pages.
             self.gridCanvas.releaseOffPageIcons()
+            self.folderOverlay.releaseCachedIcons()
             IconCache.shared.clearAll()
             malloc_zone_pressure_relief(nil, 0)
         }
@@ -709,15 +725,13 @@ final class LaunchpadController {
             let newPerPage = settings.itemsPerPage
             layoutState = LayoutStore.shared.reflow(state: layoutState, itemsPerPage: newPerPage)
             LayoutStore.shared.save(layoutState)
-            gridCanvas.updateGridDimensions(columns: settings.columns, rows: settings.rows)
+            gridCanvas.updateGridDimensions(columns: settings.columns, rows: settings.rows, relayout: false)
             pushGridItems(preservePage: true, animated: isVisible)
         case .appearance:
-            WallpaperService.shared.invalidateCache()
             refreshWallpaperIfNeeded(animated: isVisible)
         case .icons:
-            IconCache.shared.clearAll()
-            gridCanvas.refreshIcons()
-            folderOverlay.refreshIcons()
+            gridCanvas.updateLabelVisibility(animated: isVisible)
+            folderOverlay.updateLabelVisibility(animated: isVisible)
         case .badges:
             BadgeService.shared.refreshNow()
             gridCanvas.updateBadges()
@@ -728,9 +742,8 @@ final class LaunchpadController {
             let newPerPage = settings.itemsPerPage
             layoutState = LayoutStore.shared.reflow(state: layoutState, itemsPerPage: newPerPage)
             LayoutStore.shared.save(layoutState)
-            gridCanvas.updateGridDimensions(columns: settings.columns, rows: settings.rows)
+            gridCanvas.updateGridDimensions(columns: settings.columns, rows: settings.rows, relayout: false)
             pushGridItems(preservePage: true, animated: isVisible)
-            WallpaperService.shared.invalidateCache()
             refreshWallpaperIfNeeded(animated: isVisible)
             IconCache.shared.clearAll()
             gridCanvas.refreshIcons()
@@ -1092,7 +1105,7 @@ final class LaunchpadController {
                         if !app.bundleID.isEmpty,
                            let existing = NSRunningApplication.runningApplications(withBundleIdentifier: app.bundleID).first {
                             existing.unhide()
-                            existing.activate(options: [.activateAllWindows])
+                            existing.activate()
                         } else {
                             NSSound.beep()
                         }
@@ -1101,7 +1114,7 @@ final class LaunchpadController {
             } else if let runningApp, runningApp.isHidden {
                 DispatchQueue.main.async {
                     runningApp.unhide()
-                    runningApp.activate(options: [.activateAllWindows])
+                    runningApp.activate()
                 }
             }
         }

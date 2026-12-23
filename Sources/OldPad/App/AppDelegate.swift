@@ -19,6 +19,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         launchpadController.onOpenPreferences = { [weak self] in
             self?.openPreferences()
         }
+        launchpadController.shouldHideOnResignKey = { [weak self] in
+            guard let prefsWindow = self?.preferencesController?.window else { return true }
+            return !prefsWindow.isVisible
+        }
+        launchpadController.onVisibilityChanged = { [weak self] visible in
+            if !visible {
+                self?.preferencesController?.setFloatingAboveLaunchpad(false)
+            }
+        }
         setupStatusItem()
         registerTriggers()
 
@@ -71,6 +80,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let appMenuItem = NSMenuItem()
         let appMenu = NSMenu()
         appMenu.addItem(withTitle: "Preferences…", action: #selector(openPreferences), keyEquivalent: ",")
+        appMenu.addItem(withTitle: "Check for Updates…", action: #selector(checkForUpdates), keyEquivalent: "")
         appMenu.addItem(NSMenuItem.separator())
         appMenu.addItem(withTitle: "Quit OldPad", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appMenuItem.submenu = appMenu
@@ -169,6 +179,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         rescanItem.target = self
         menu.addItem(rescanItem)
 
+        let updateItem = NSMenuItem(title: "Check for Updates…", action: #selector(checkForUpdates), keyEquivalent: "")
+        updateItem.target = self
+        menu.addItem(updateItem)
+
         let resetItem = NSMenuItem(title: "Reset Layout…", action: #selector(resetLayout), keyEquivalent: "")
         resetItem.target = self
         menu.addItem(resetItem)
@@ -189,7 +203,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func openPreferences() {
-        launchpadController.hide()
         if preferencesController == nil {
             let prefs = PreferencesWindowController()
             prefs.onResetLayout = { [weak self] in
@@ -201,22 +214,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             active: hotKeyManager.lastRegistrationSucceeded,
             preset: AppSettings.shared.hotKeyPreset
         )
+        preferencesController?.setFloatingAboveLaunchpad(launchpadController.isVisible)
         preferencesController?.showWindow(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        preferencesController?.window?.makeKeyAndOrderFront(nil)
+        NSApp.activate()
     }
 
     @objc private func rescanApps() {
         launchpadController.reloadApps(initial: false)
     }
 
+    @objc private func checkForUpdates() {
+        UpdateChecker.shared.checkForUpdates(presentAbove: preferencesController?.window)
+    }
+
     @objc private func resetLayout() {
-        launchpadController.hide()
-        NSApp.activate(ignoringOtherApps: true)
+        NSApp.activate()
         let alert = NSAlert()
         alert.messageText = "Reset OldPad Layout?"
         alert.informativeText = "All custom icon order and folders will be reset to the default layout."
         alert.addButton(withTitle: "Reset")
         alert.addButton(withTitle: "Cancel")
+        alert.window.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.mainMenuWindow)) + 4)
+        alert.window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         if alert.runModal() == .alertFirstButtonReturn {
             launchpadController.resetLayout()
         }
