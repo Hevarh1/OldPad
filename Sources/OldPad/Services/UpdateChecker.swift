@@ -95,15 +95,16 @@ final class UpdateChecker {
                 if Self.isVersionNewer(info.version, than: current) {
                     let notesPreview = Self.formatNotesPreview(info.notes)
                     let message = "You’re currently on OldPad v\(current).\n\n\(notesPreview)"
-                    let response = self.presentAlert(
+                    self.presentAlert(
                         title: "OldPad v\(info.version) is Available",
                         message: message,
                         primaryButton: "Download Update",
                         secondaryButton: "Later",
                         presentAbove: window
-                    )
-                    if response == .alertFirstButtonReturn {
-                        NSWorkspace.shared.open(info.downloadURL ?? info.releaseURL)
+                    ) { response in
+                        if response == .alertFirstButtonReturn {
+                            NSWorkspace.shared.open(info.downloadURL ?? info.releaseURL)
+                        }
                     }
                 } else {
                     self.presentAlert(
@@ -155,14 +156,14 @@ final class UpdateChecker {
         return preview.count > 360 ? String(preview.prefix(357)) + "…" : preview
     }
 
-    @discardableResult
     private func presentAlert(
         title: String,
         message: String,
         primaryButton: String,
         secondaryButton: String? = nil,
-        presentAbove window: NSWindow?
-    ) -> NSApplication.ModalResponse {
+        presentAbove window: NSWindow?,
+        completion: ((NSApplication.ModalResponse) -> Void)? = nil
+    ) {
         let alert = NSAlert()
         alert.messageText = title
         alert.informativeText = message
@@ -171,9 +172,15 @@ final class UpdateChecker {
         if let secondaryButton {
             alert.addButton(withTitle: secondaryButton)
         }
-        alert.window.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.mainMenuWindow)) + 4)
-        alert.window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         NSApp.activate()
-        return alert.runModal()
+        if let parent = window, parent.isVisible {
+            // Sheets are guaranteed by WindowServer to stay attached above floating/fullscreen parents.
+            alert.beginSheetModal(for: parent) { response in
+                completion?(response)
+            }
+        } else {
+            let response = alert.runModal()
+            completion?(response)
+        }
     }
 }

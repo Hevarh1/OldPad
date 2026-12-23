@@ -225,7 +225,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func checkForUpdates() {
-        UpdateChecker.shared.checkForUpdates(presentAbove: preferencesController?.window)
+        let targetWindow: NSWindow?
+        if let prefsWin = preferencesController?.window, prefsWin.isVisible {
+            targetWindow = prefsWin
+        } else if launchpadController.isVisible {
+            targetWindow = launchpadController.overlayWindow
+        } else {
+            targetWindow = nil
+        }
+        UpdateChecker.shared.checkForUpdates(presentAbove: targetWindow)
     }
 
     @objc private func resetLayout() {
@@ -235,9 +243,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         alert.informativeText = "All custom icon order and folders will be reset to the default layout."
         alert.addButton(withTitle: "Reset")
         alert.addButton(withTitle: "Cancel")
-        alert.window.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.mainMenuWindow)) + 4)
-        alert.window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        if alert.runModal() == .alertFirstButtonReturn {
+        let parent: NSWindow?
+        if let prefsWin = preferencesController?.window, prefsWin.isVisible {
+            parent = prefsWin
+        } else if launchpadController.isVisible {
+            parent = launchpadController.overlayWindow
+        } else {
+            parent = nil
+        }
+        if let parent {
+            alert.beginSheetModal(for: parent) { [weak self] response in
+                if response == .alertFirstButtonReturn {
+                    self?.launchpadController.resetLayout()
+                }
+            }
+        } else if alert.runModal() == .alertFirstButtonReturn {
             launchpadController.resetLayout()
         }
     }

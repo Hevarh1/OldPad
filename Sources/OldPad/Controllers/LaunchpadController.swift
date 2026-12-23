@@ -3,6 +3,7 @@ import QuartzCore
 
 final class LaunchpadController {
     private var window: LaunchpadWindow?
+    var overlayWindow: NSWindow? { window }
     private let backdropView = BackdropView()
     private let contentContainer = NSView()
     private let searchBar = SearchBarView()

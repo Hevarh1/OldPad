@@ -754,9 +754,7 @@ final class PreferencesWindowController: NSWindowController {
         alert.informativeText = "All custom icon order and folders will be reset to the default layout."
         alert.addButton(withTitle: "Reset")
         alert.addButton(withTitle: "Cancel")
-        alert.window.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.mainMenuWindow)) + 4)
-        alert.window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        if let parent = window {
+        if let parent = window, parent.isVisible {
             alert.beginSheetModal(for: parent) { [weak self] response in
                 if response == .alertFirstButtonReturn {
                     self?.onResetLayout?()
