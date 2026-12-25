@@ -10,8 +10,10 @@ final class ItemTileView: NSView {
     private let focusRingLayer = CALayer()
     private let iconLayer = CALayer()
     private var liveClockLayer: LiveClockIconLayer?
+    private var liveCalendarLayer: LiveCalendarIconLayer?
     private let folderPreviewLayer = FolderPreviewLayer()
     private let labelLayer = CATextLayer()
+    private let runningDotLayer = CALayer()
     private let notificationBadgeLayer = CALayer()
     private let notificationBadgeText = CATextLayer()
     private let deleteBadgeLayer = CALayer()
@@ -147,6 +149,14 @@ final class ItemTileView: NSView {
         labelLayer.shadowRadius = 1.5
         labelLayer.shadowOffset = CGSize(width: 0, height: -1)
         contentLayer.addSublayer(labelLayer)
+
+        runningDotLayer.backgroundColor = NSColor(calibratedWhite: 1.0, alpha: 0.90).cgColor
+        runningDotLayer.shadowColor = NSColor.black.cgColor
+        runningDotLayer.shadowOpacity = 0.45
+        runningDotLayer.shadowRadius = 1.5
+        runningDotLayer.shadowOffset = CGSize(width: 0, height: -0.5)
+        runningDotLayer.isHidden = true
+        contentLayer.addSublayer(runningDotLayer)
     }
 
     override func viewDidChangeBackingProperties() {
@@ -155,6 +165,7 @@ final class ItemTileView: NSView {
         labelLayer.contentsScale = scale
         notificationBadgeText.contentsScale = scale
         deleteCrossLayer.contentsScale = scale
+        liveCalendarLayer?.updateContentsScale(scale)
     }
 
     override func layout() {
@@ -179,6 +190,7 @@ final class ItemTileView: NSView {
         jiggleContainer.frame = iconFrame
         iconLayer.frame = jiggleContainer.bounds
         liveClockLayer?.frame = jiggleContainer.bounds
+        liveCalendarLayer?.frame = jiggleContainer.bounds
         folderPreviewLayer.frame = jiggleContainer.bounds
         layoutNotificationBadge()
 
@@ -194,6 +206,16 @@ final class ItemTileView: NSView {
         labelLayer.isHidden = false
         labelLayer.opacity = showLabels ? 1.0 : 0.0
         labelLayer.frame = CGRect(x: 2, y: blockBottom, width: bounds.width - 4, height: 20)
+
+        let dotSize: CGFloat = 4.5
+        let dotY: CGFloat = showLabels ? max(0, blockBottom - dotSize - 2) : max(0, iconY - dotSize - 4)
+        runningDotLayer.frame = CGRect(
+            x: (bounds.width - dotSize) / 2.0,
+            y: dotY,
+            width: dotSize,
+            height: dotSize
+        )
+        runningDotLayer.cornerRadius = dotSize / 2.0
 
         // Position delete badge at top-left corner of the icon & draw geometrically centered ×
         let badgeSize: CGFloat = 24
@@ -232,15 +254,25 @@ final class ItemTileView: NSView {
         case .app(let app):
             folderPreviewLayer.isHidden = true
             let useLiveClock = (app.bundleID == "com.apple.clock") && LiveClockIconLayer.hasNativeDial
-            iconLayer.isHidden = useLiveClock
+            let useLiveCalendar = (app.bundleID == "com.apple.iCal")
+            iconLayer.isHidden = useLiveClock || useLiveCalendar
             if useLiveClock {
+                liveCalendarLayer?.isHidden = true
                 let clockLayer = ensureLiveClockLayer()
                 clockLayer.isHidden = false
                 clockLayer.frame = jiggleContainer.bounds
                 clockLayer.startTicking()
+            } else if useLiveCalendar {
+                liveClockLayer?.isHidden = true
+                liveClockLayer?.stopTicking()
+                let calendarLayer = ensureLiveCalendarLayer()
+                calendarLayer.isHidden = false
+                calendarLayer.frame = jiggleContainer.bounds
+                calendarLayer.reloadAppearanceAndDate(force: true)
             } else {
                 liveClockLayer?.isHidden = true
                 liveClockLayer?.stopTicking()
+                liveCalendarLayer?.isHidden = true
                 if loadIcon {
                     let cache = IconCache.shared
                     if let cached = cache.cachedIcon(for: app.path, size: 128) {
@@ -261,6 +293,7 @@ final class ItemTileView: NSView {
             iconLayer.isHidden = true
             liveClockLayer?.isHidden = true
             liveClockLayer?.stopTicking()
+            liveCalendarLayer?.isHidden = true
             folderPreviewLayer.isHidden = false
             if loadIcon {
                 folderPreviewLayer.update(with: folder.apps, iconCache: .shared)
@@ -273,6 +306,7 @@ final class ItemTileView: NSView {
         labelLayer.isHidden = false
         labelLayer.opacity = showLabels ? 1.0 : 0.0
         updateNotificationBadge()
+        updateRunningIndicator()
         updateDeleteBadgeVisibility(animated: false)
     }
 
@@ -346,6 +380,38 @@ final class ItemTileView: NSView {
         jiggleContainer.insertSublayer(clock, below: notificationBadgeLayer)
         liveClockLayer = clock
         return clock
+    }
+
+    private func ensureLiveCalendarLayer() -> LiveCalendarIconLayer {
+        if let existing = liveCalendarLayer {
+            return existing
+        }
+        let calendar = LiveCalendarIconLayer()
+        calendar.frame = jiggleContainer.bounds
+        if let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor {
+            calendar.updateContentsScale(scale)
+        }
+        jiggleContainer.insertSublayer(calendar, below: notificationBadgeLayer)
+        liveCalendarLayer = calendar
+        return calendar
+    }
+
+    func updateRunningIndicator() {
+        guard AppSettings.shared.showRunningIndicators else {
+            runningDotLayer.isHidden = true
+            return
+        }
+        let isRunning: Bool
+        switch item {
+        case .app(let app):
+            isRunning = RunningAppsService.shared.isRunning(bundleID: app.bundleID)
+        case .folder(let folder):
+            isRunning = folder.apps.contains { RunningAppsService.shared.isRunning(bundleID: $0.bundleID) }
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        runningDotLayer.isHidden = !isRunning
+        CATransaction.commit()
     }
 
     func setClockTicking(_ ticking: Bool) {

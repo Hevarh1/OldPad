@@ -46,7 +46,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             case .all:
                 self.registerTriggers()
                 self.statusItem?.isVisible = AppSettings.shared.showMenuBarIcon
-            case .grid, .appearance, .icons, .badges:
+            case .grid, .appearance, .icons, .badges, .runningIndicators, .hiddenApps:
                 break
             }
         }
@@ -207,6 +207,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let prefs = PreferencesWindowController()
             prefs.onResetLayout = { [weak self] in
                 self?.launchpadController.resetLayout()
+            }
+            prefs.onExportLayout = { [weak self] url in
+                guard let self else { return }
+                try self.launchpadController.exportLayout(to: url)
+            }
+            prefs.onImportLayout = { [weak self] url in
+                guard let self else { return }
+                try self.launchpadController.importLayout(from: url)
             }
             preferencesController = prefs
         }

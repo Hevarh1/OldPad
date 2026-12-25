@@ -284,6 +284,12 @@ final class GridCanvasView: NSView {
         }
     }
 
+    func updateRunningIndicators() {
+        for tile in tileViewsByID.values {
+            tile.updateRunningIndicator()
+        }
+    }
+
     func setClockTicking(_ ticking: Bool) {
         for tile in tileViewsByID.values {
             tile.setClockTicking(ticking)
@@ -882,22 +888,20 @@ final class GridCanvasView: NSView {
 
         guard let draggedItem else { return }
 
-        // Check merge zone FIRST — full icon body stops icons from running away while you aim to create a folder!
-        if let mergeCandidate = hitMergeCandidate(at: point, excludingID: draggedItem.id) {
-            if !draggedItem.isFolder {
-                cancelReflowTimer()
-                if pendingMergeTargetID != mergeCandidate.id && activeMergeTargetID != mergeCandidate.id {
-                    cancelMergeTimer()
-                    pendingMergeTargetID = mergeCandidate.id
-                    activateMergeTarget(id: mergeCandidate.id)
-                }
-                return
+        // Check merge zone FIRST — generous zone for existing folders so they never feel fiddly or run away!
+        if !draggedItem.isFolder, let mergeCandidate = hitMergeCandidate(at: point, excludingID: draggedItem.id) {
+            cancelReflowTimer()
+            if pendingMergeTargetID != mergeCandidate.id && activeMergeTargetID != mergeCandidate.id {
+                cancelMergeTimer()
+                pendingMergeTargetID = mergeCandidate.id
+                activateMergeTarget(id: mergeCandidate.id)
             }
+            return
         }
 
         clearMergeTarget()
 
-        // Debounce reflow slightly (~0.20s) so neighboring icons NEVER jump out from under your cursor while moving to create a folder!
+        // Debounce reflow slightly (~0.24s) so neighboring icons/folders stay put while aiming to merge
         guard let targetIdx = slotIndexForDrag(at: point) else {
             cancelReflowTimer()
             return
@@ -912,7 +916,8 @@ final class GridCanvasView: NSView {
         if pendingReflowIndex != targetIdx {
             cancelReflowTimer()
             pendingReflowIndex = targetIdx
-            reflowDebounceTimer = Timer.scheduledTimer(withTimeInterval: 0.20, repeats: false) { [weak self] _ in
+            let delay: TimeInterval = (currentPage < pages.count && targetIdx < pages[currentPage].count && pages[currentPage][targetIdx].isFolder) ? 0.38 : 0.22
+            reflowDebounceTimer = Timer.scheduledTimer(withTimeInterval: delay, repeats: false) { [weak self] _ in
                 self?.performReflow(to: targetIdx)
             }
         }
@@ -1068,10 +1073,30 @@ final class GridCanvasView: NSView {
         guard currentPage < pages.count else { return nil }
         let activeOffset = isScrollTracking ? scrollOffset : -CGFloat(currentPage) * bounds.width
         let trackPoint = NSPoint(x: point.x - activeOffset, y: point.y)
-        for item in pages[currentPage] where item.id != excludingID {
+        let draggedCenter = draggedTile.map { NSPoint(x: $0.frame.midX, y: $0.frame.midY) }
+
+        // Pass 1: prioritize existing folders with a generous magnetic drop zone
+        var bestFolder: (item: LaunchpadItem, distance: CGFloat)?
+        for item in pages[currentPage] where item.id != excludingID && item.isFolder {
             guard let tile = tileViewsByID[item.id] else { continue }
             let iconRect = tile.hitTestIconFrame()
-            // Use the full icon bounds so icons stay put instead of running away when you drag onto them
+            let folderZone = iconRect.insetBy(dx: -iconRect.width * 0.26, dy: -iconRect.height * 0.26)
+            let centerHits = draggedCenter.map { folderZone.contains($0) } ?? false
+            if folderZone.contains(trackPoint) || centerHits {
+                let d = hypot(trackPoint.x - iconRect.midX, trackPoint.y - iconRect.midY)
+                if bestFolder == nil || d < bestFolder!.distance {
+                    bestFolder = (item, d)
+                }
+            }
+        }
+        if let bestFolder {
+            return bestFolder.item
+        }
+
+        // Pass 2: regular apps use their icon bounds (keeps creating new folders crisp)
+        for item in pages[currentPage] where item.id != excludingID && !item.isFolder {
+            guard let tile = tileViewsByID[item.id] else { continue }
+            let iconRect = tile.hitTestIconFrame()
             if iconRect.contains(trackPoint) {
                 return item
             }

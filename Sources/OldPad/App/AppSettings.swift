@@ -90,6 +90,8 @@ final class AppSettings {
         case appearance
         case icons
         case badges
+        case runningIndicators
+        case hiddenApps
         case menuBar
         case all
     }
@@ -103,6 +105,8 @@ final class AppSettings {
         static let backdropDim = "appearance.backdropDim"
         static let showAppLabels = "appearance.showAppLabels"
         static let showNotificationBadges = "appearance.showNotificationBadges"
+        static let showRunningIndicators = "appearance.showRunningIndicators"
+        static let hiddenAppIDs = "apps.hiddenIDs"
         static let showMenuBarIcon = "general.showMenuBarIcon"
         static let pinchGestureEnabled = "trigger.pinchGestureEnabled"
     }
@@ -208,6 +212,48 @@ final class AppSettings {
         set {
             defaults.set(newValue, forKey: Keys.showNotificationBadges)
             notify(.badges)
+        }
+    }
+
+    var showRunningIndicators: Bool {
+        get {
+            if defaults.object(forKey: Keys.showRunningIndicators) == nil { return true }
+            return defaults.bool(forKey: Keys.showRunningIndicators)
+        }
+        set {
+            defaults.set(newValue, forKey: Keys.showRunningIndicators)
+            notify(.runningIndicators)
+        }
+    }
+
+    var hiddenAppIDs: Set<String> {
+        get {
+            let list = defaults.stringArray(forKey: Keys.hiddenAppIDs) ?? []
+            return Set(list)
+        }
+        set {
+            defaults.set(Array(newValue).sorted(), forKey: Keys.hiddenAppIDs)
+            notify(.hiddenApps)
+        }
+    }
+
+    func hideApp(id: String) {
+        var ids = hiddenAppIDs
+        if ids.insert(id).inserted {
+            hiddenAppIDs = ids
+        }
+    }
+
+    func unhideApp(id: String) {
+        var ids = hiddenAppIDs
+        if ids.remove(id) != nil {
+            hiddenAppIDs = ids
+        }
+    }
+
+    func unhideAllApps() {
+        if !hiddenAppIDs.isEmpty {
+            hiddenAppIDs = []
         }
     }
 

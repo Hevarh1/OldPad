@@ -1,5 +1,6 @@
 import AppKit
 import ServiceManagement
+import UniformTypeIdentifiers
 
 /// Modern macOS System Settings-style Preferences window with a sidebar and live animated previews.
 final class PreferencesWindowController: NSWindowController {
@@ -55,6 +56,7 @@ final class PreferencesWindowController: NSWindowController {
     private let gridPopup = NSPopUpButton()
     private let showLabelsSwitch = NSSwitch()
     private let showBadgesSwitch = NSSwitch()
+    private let showRunningSwitch = NSSwitch()
     private let hotkeyPopup = NSPopUpButton()
     private let hotkeyStatusLabel = NSTextField(labelWithString: "")
     private let hotCornerPopup = NSPopUpButton()
@@ -63,10 +65,13 @@ final class PreferencesWindowController: NSWindowController {
     private let dimSlider = NSSlider(value: 0.54, minValue: 0.0, maxValue: 0.60, target: nil, action: nil)
     private let loginSwitch = NSSwitch()
     private let menuBarSwitch = NSSwitch()
+    private let restoreHiddenButton = NSButton(title: "Show Hidden Apps", target: nil, action: nil)
 
     private var sectionViews: [Section: NSView] = [:]
 
     var onResetLayout: (() -> Void)?
+    var onExportLayout: ((URL) throws -> Void)?
+    var onImportLayout: ((URL) throws -> Void)?
 
     convenience init() {
         let fixedSize = NSSize(width: 720, height: 610)
@@ -273,6 +278,14 @@ final class PreferencesWindowController: NSWindowController {
         showBadgesSwitch.target = self
         showBadgesSwitch.action = #selector(showBadgesToggled)
 
+        showRunningSwitch.controlSize = .small
+        showRunningSwitch.target = self
+        showRunningSwitch.action = #selector(showRunningToggled)
+
+        restoreHiddenButton.bezelStyle = .rounded
+        restoreHiddenButton.target = self
+        restoreHiddenButton.action = #selector(restoreHiddenTapped)
+
         blurSlider.target = self
         blurSlider.action = #selector(blurChanged)
         blurSlider.isContinuous = true
@@ -368,6 +381,12 @@ final class PreferencesWindowController: NSWindowController {
                 }
             ),
             makeCardRow(
+                symbol: "circle.fill",
+                title: "Running Indicators",
+                subtitle: "Show a dot beneath open apps",
+                control: showRunningSwitch
+            ),
+            makeCardRow(
                 symbol: "aqi.medium",
                 title: "Wallpaper Blur",
                 control: blurSlider,
@@ -419,32 +438,61 @@ final class PreferencesWindowController: NSWindowController {
                 title: "Software Update",
                 subtitle: "Current version: v\(UpdateChecker.currentVersion)",
                 control: updateBtn
+            ),
+            makeCardRow(
+                symbol: "eye.slash",
+                title: "Hidden Apps",
+                subtitle: "Restore apps hidden via right-click menu",
+                control: restoreHiddenButton
             )
         ])
         stack.addArrangedSubview(card)
         card.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
 
-        // Quick Setup buttons
-        let kbBtn = NSButton(title: "Keyboard Settings…", target: self, action: #selector(openKeyboardSettings))
+        // Layout & System card (grouped rows instead of floating button rows)
+        let exportBtn = NSButton(title: "Export…", target: self, action: #selector(exportLayoutTapped))
+        exportBtn.bezelStyle = .rounded
+
+        let importBtn = NSButton(title: "Import…", target: self, action: #selector(importLayoutTapped))
+        importBtn.bezelStyle = .rounded
+
+        let backupControl = NSStackView(views: [exportBtn, importBtn])
+        backupControl.orientation = .horizontal
+        backupControl.spacing = 8
+
+        let kbBtn = NSButton(title: "Keyboard…", target: self, action: #selector(openKeyboardSettings))
         kbBtn.bezelStyle = .rounded
-        kbBtn.image = NSImage(systemSymbolName: "keyboard", accessibilityDescription: nil)
-        kbBtn.imagePosition = .imageLeading
 
-        let tpBtn = NSButton(title: "Trackpad Settings…", target: self, action: #selector(openTrackpadSettings))
+        let tpBtn = NSButton(title: "Trackpad…", target: self, action: #selector(openTrackpadSettings))
         tpBtn.bezelStyle = .rounded
-        tpBtn.image = NSImage(systemSymbolName: "trackpad", accessibilityDescription: nil)
-        tpBtn.imagePosition = .imageLeading
 
-        let setupBtns = NSStackView(views: [kbBtn, tpBtn])
-        setupBtns.orientation = .horizontal
-        setupBtns.spacing = 10
-        stack.addArrangedSubview(setupBtns)
+        let systemControl = NSStackView(views: [kbBtn, tpBtn])
+        systemControl.orientation = .horizontal
+        systemControl.spacing = 8
+
+        let toolsCard = makeCard(rows: [
+            makeCardRow(
+                symbol: "square.and.arrow.up",
+                title: "Layout Backup",
+                subtitle: "Save or restore your icon order and folders",
+                control: backupControl
+            ),
+            makeCardRow(
+                symbol: "slider.horizontal.3",
+                title: "System Settings",
+                subtitle: "Adjust macOS shortcut and trackpad gestures",
+                control: systemControl
+            )
+        ])
+        stack.addArrangedSubview(toolsCard)
+        toolsCard.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
 
         // Footer actions
         let footer = NSStackView()
         footer.orientation = .horizontal
         footer.alignment = .centerY
         footer.distribution = .equalSpacing
+        footer.edgeInsets = NSEdgeInsets(top: 4, left: 0, bottom: 0, right: 0)
 
         let resetBtn = NSButton(title: "Reset Layout…", target: self, action: #selector(resetTapped))
         resetBtn.bezelStyle = .rounded
@@ -627,6 +675,8 @@ final class PreferencesWindowController: NSWindowController {
         }
         showLabelsSwitch.state = settings.showAppLabels ? .on : .off
         showBadgesSwitch.state = settings.showNotificationBadges ? .on : .off
+        showRunningSwitch.state = settings.showRunningIndicators ? .on : .off
+        updateHiddenAppsButton()
         if let idx = HotKeyPreset.allCases.firstIndex(of: settings.hotKeyPreset) {
             hotkeyPopup.selectItem(at: idx)
         }
@@ -674,6 +724,69 @@ final class PreferencesWindowController: NSWindowController {
         previewView.show(.badges)
         if enabled {
             BadgeService.shared.requestAccessibilityPermissionIfNeeded()
+        }
+    }
+
+    @objc private func showRunningToggled() {
+        settings.showRunningIndicators = (showRunningSwitch.state == .on)
+    }
+
+    private func updateHiddenAppsButton() {
+        let count = settings.hiddenAppIDs.count
+        restoreHiddenButton.title = count > 0 ? "Restore All (\(count))" : "None Hidden"
+        restoreHiddenButton.isEnabled = count > 0
+    }
+
+    @objc private func restoreHiddenTapped() {
+        settings.unhideAllApps()
+        updateHiddenAppsButton()
+    }
+
+    @objc private func exportLayoutTapped() {
+        guard let onExportLayout, let parent = window else { return }
+        let panel = NSSavePanel()
+        panel.title = "Export OldPad Layout"
+        panel.nameFieldStringValue = "OldPad-Layout.json"
+        panel.allowedContentTypes = [.json]
+        panel.canCreateDirectories = true
+        panel.beginSheetModal(for: parent) { [weak self] response in
+            guard response == .OK, let url = panel.url else { return }
+            do {
+                try onExportLayout(url)
+                self?.presentAlert(title: "Layout Exported", message: "Saved to \(url.lastPathComponent).")
+            } catch {
+                self?.presentAlert(title: "Export Failed", message: error.localizedDescription)
+            }
+        }
+    }
+
+    @objc private func importLayoutTapped() {
+        guard let onImportLayout, let parent = window else { return }
+        let panel = NSOpenPanel()
+        panel.title = "Import OldPad Layout"
+        panel.allowedContentTypes = [.json]
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        panel.beginSheetModal(for: parent) { [weak self] response in
+            guard response == .OK, let url = panel.url else { return }
+            do {
+                try onImportLayout(url)
+                self?.presentAlert(title: "Layout Imported", message: "Restored layout from \(url.lastPathComponent).")
+            } catch {
+                self?.presentAlert(title: "Import Failed", message: "Could not read layout file: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    private func presentAlert(title: String, message: String) {
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = message
+        alert.addButton(withTitle: "OK")
+        if let parent = window, parent.isVisible {
+            alert.beginSheetModal(for: parent, completionHandler: nil)
+        } else {
+            alert.runModal()
         }
     }
 

@@ -377,6 +377,12 @@ final class FolderOverlayView: NSView, NSTextFieldDelegate {
         }
     }
 
+    func updateRunningIndicators() {
+        for tile in tiles {
+            tile.updateRunningIndicator()
+        }
+    }
+
     func setClockTicking(_ ticking: Bool) {
         for tile in tiles {
             tile.setClockTicking(ticking)

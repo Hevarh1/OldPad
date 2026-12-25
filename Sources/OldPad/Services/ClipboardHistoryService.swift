@@ -5,11 +5,25 @@ struct ClipboardEntry: Codable, Identifiable, Equatable {
     let id: UUID
     let text: String
     var copiedAt: Date
+    var isPinned: Bool
 
-    init(id: UUID = UUID(), text: String, copiedAt: Date = Date()) {
+    init(id: UUID = UUID(), text: String, copiedAt: Date = Date(), isPinned: Bool = false) {
         self.id = id
         self.text = text
         self.copiedAt = copiedAt
+        self.isPinned = isPinned
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, text, copiedAt, isPinned
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        text = try container.decode(String.self, forKey: .text)
+        copiedAt = try container.decode(Date.self, forKey: .copiedAt)
+        isPinned = try container.decodeIfPresent(Bool.self, forKey: .isPinned) ?? false
     }
 }
 
@@ -68,12 +82,22 @@ final class ClipboardHistoryService {
         pasteboard.setString(entry.text, forType: .string)
         lastChangeCount = pasteboard.changeCount
 
-        // Move selected entry to top with updated timestamp
+        let preservePinned = entries.first(where: { $0.id == entry.id || $0.text == entry.text })?.isPinned ?? entry.isPinned
         entries.removeAll { $0.id == entry.id || $0.text == entry.text }
         var updated = entry
         updated.copiedAt = Date()
+        updated.isPinned = preservePinned
         entries.insert(updated, at: 0)
+        sortEntries()
         trimIfNeeded()
+        save()
+        onChange?()
+    }
+
+    func togglePin(id: UUID) {
+        guard let idx = entries.firstIndex(where: { $0.id == id }) else { return }
+        entries[idx].isPinned.toggle()
+        sortEntries()
         save()
         onChange?()
     }
@@ -88,15 +112,17 @@ final class ClipboardHistoryService {
     }
 
     func clearAll() {
-        guard !entries.isEmpty else { return }
-        entries.removeAll()
-        save()
-        onChange?()
+        let before = entries.count
+        entries.removeAll { !$0.isPinned }
+        if entries.count != before {
+            save()
+            onChange?()
+        }
     }
 
     func clearSince(_ date: Date) {
         let before = entries.count
-        entries.removeAll { $0.copiedAt >= date }
+        entries.removeAll { !$0.isPinned && $0.copiedAt >= date }
         if entries.count != before {
             save()
             onChange?()
@@ -127,7 +153,7 @@ final class ClipboardHistoryService {
             return
         }
 
-        // Deduplicate: move existing copy to the top
+        // Deduplicate: move existing copy to the top while preserving pin status
         if let existingIdx = entries.firstIndex(where: { $0.text == text }) {
             var item = entries.remove(at: existingIdx)
             item.copiedAt = Date()
@@ -136,14 +162,30 @@ final class ClipboardHistoryService {
             entries.insert(ClipboardEntry(text: text), at: 0)
         }
 
+        sortEntries()
         trimIfNeeded()
         save()
         onChange?()
     }
 
+    private func sortEntries() {
+        entries.sort { lhs, rhs in
+            if lhs.isPinned != rhs.isPinned {
+                return lhs.isPinned && !rhs.isPinned
+            }
+            return lhs.copiedAt > rhs.copiedAt
+        }
+    }
+
     private func trimIfNeeded() {
-        if entries.count > maxEntries {
-            entries.removeLast(entries.count - maxEntries)
+        var unpinnedCount = entries.reduce(0) { $0 + ($1.isPinned ? 0 : 1) }
+        guard unpinnedCount > maxEntries else { return }
+        for idx in stride(from: entries.count - 1, through: 0, by: -1) {
+            if unpinnedCount <= maxEntries { break }
+            if !entries[idx].isPinned {
+                entries.remove(at: idx)
+                unpinnedCount -= 1
+            }
         }
     }
 

@@ -75,6 +75,26 @@ final class LayoutStore {
         return fresh
     }
 
+    func exportLayout(_ state: LayoutState, to url: URL) throws {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        let data = try encoder.encode(state.toPersisted())
+        try data.write(to: url, options: .atomic)
+    }
+
+    func decodeAndReconcile(from url: URL, with installedApps: [AppItem], itemsPerPage: Int) throws -> LayoutState {
+        let data = try Data(contentsOf: url)
+        let persisted = try JSONDecoder().decode(PersistedLayout.self, from: data)
+        let appMap = Dictionary(uniqueKeysWithValues: installedApps.map { ($0.id, $0) })
+        return reconcile(persisted: persisted, with: appMap, allApps: installedApps, itemsPerPage: itemsPerPage)
+    }
+
+    func importLayout(from url: URL, with installedApps: [AppItem], itemsPerPage: Int) throws -> LayoutState {
+        let reconciled = try decodeAndReconcile(from: url, with: installedApps, itemsPerPage: itemsPerPage)
+        save(reconciled)
+        return reconciled
+    }
+
     func reflow(state: LayoutState, itemsPerPage: Int) -> LayoutState {
         let perPage = max(1, itemsPerPage)
         let allItems = state.pages.flatMap { $0 }

@@ -36,6 +36,7 @@ final class ClipboardPanelView: NSView, NSTableViewDataSource, NSTableViewDelega
     private let relativeFormatter = RelativeDateTimeFormatter()
 
     var onSelectEntry: ((ClipboardEntry) -> Void)?
+    var onTogglePin: ((UUID) -> Void)?
     var onDeleteEntry: ((UUID) -> Void)?
     var onClearAll: (() -> Void)?
     var onClearSince: ((Date) -> Void)?
@@ -381,8 +382,9 @@ final class ClipboardPanelView: NSView, NSTableViewDataSource, NSTableViewDelega
         emptyLabel.stringValue = query.isEmpty ? "Clipboard is empty" : "No matches"
         emptySublabel.stringValue = query.isEmpty ? "Copy any text to save it here" : "Try a different search term"
         emptyContainer.isHidden = !filteredEntries.isEmpty
-        clearButton.isEnabled = !allEntries.isEmpty
-        clearButton.layer?.opacity = allEntries.isEmpty ? 0.4 : 1.0
+        let hasClearable = allEntries.contains { !$0.isPinned }
+        clearButton.isEnabled = hasClearable
+        clearButton.layer?.opacity = hasClearable ? 1.0 : 0.4
         needsLayout = true
         tableView.reloadData()
     }
@@ -467,7 +469,8 @@ final class ClipboardPanelView: NSView, NSTableViewDataSource, NSTableViewDelega
 
         menu.addItem(.separator())
 
-        let all = NSMenuItem(title: "Clear All", action: #selector(clearAllConfirmed), keyEquivalent: "")
+        let allTitle = allEntries.contains(where: \.isPinned) ? "Clear All (Unpinned)" : "Clear All"
+        let all = NSMenuItem(title: allTitle, action: #selector(clearAllConfirmed), keyEquivalent: "")
         all.target = self
         menu.addItem(all)
 
@@ -536,9 +539,17 @@ final class ClipboardPanelView: NSView, NSTableViewDataSource, NSTableViewDelega
         let cellID = NSUserInterfaceItemIdentifier("ClipboardCardCell")
         let cell = (tableView.makeView(withIdentifier: cellID, owner: self) as? ClipboardRowView) ?? ClipboardRowView(identifier: cellID)
         let timestamp = relativeFormatter.localizedString(for: entry.copiedAt, relativeTo: Date())
-        cell.configure(entry: entry, timestamp: timestamp, isHovered: row == hoveredRow) { [weak self] id in
-            self?.onDeleteEntry?(id)
-        }
+        cell.configure(
+            entry: entry,
+            timestamp: timestamp,
+            isHovered: row == hoveredRow,
+            onTogglePin: { [weak self] id in
+                self?.onTogglePin?(id)
+            },
+            onDelete: { [weak self] id in
+                self?.onDeleteEntry?(id)
+            }
+        )
         return cell
     }
 }
@@ -547,8 +558,12 @@ private final class ClipboardRowView: NSTableCellView {
     private let previewLabel = NSTextField(labelWithString: "")
     private let timeLabel = NSTextField(labelWithString: "")
     private let copyHintIcon = NSImageView()
+    private let pinButton = NSButton()
     private let deleteButton = NSButton()
     private var entryID: UUID?
+    private var isPinned = false
+    private var isRowHovered = false
+    private var onTogglePin: ((UUID) -> Void)?
     private var onDelete: ((UUID) -> Void)?
 
     init(identifier: NSUserInterfaceItemIdentifier) {
@@ -580,10 +595,21 @@ private final class ClipboardRowView: NSTableCellView {
         copyHintIcon.isHidden = true
         addSubview(copyHintIcon)
 
+        pinButton.title = ""
+        pinButton.isBordered = false
+        pinButton.wantsLayer = true
+        pinButton.layer?.cornerRadius = 10
+        pinButton.toolTip = "Pin item"
+        pinButton.target = self
+        pinButton.action = #selector(pinTapped)
+        pinButton.isHidden = true
+        addSubview(pinButton)
+
         deleteButton.title = ""
         deleteButton.isBordered = false
         deleteButton.wantsLayer = true
         deleteButton.layer?.cornerRadius = 10
+        deleteButton.toolTip = "Delete"
         if let img = NSImage(systemSymbolName: "trash", accessibilityDescription: "Delete") {
             let cfg = NSImage.SymbolConfiguration(pointSize: 10.5, weight: .medium)
             deleteButton.image = img.withSymbolConfiguration(cfg)
@@ -602,28 +628,68 @@ private final class ClipboardRowView: NSTableCellView {
     override func layout() {
         super.layout()
         deleteButton.frame = NSRect(x: bounds.width - 30, y: bounds.height - 30, width: 22, height: 22)
+        pinButton.frame = NSRect(x: bounds.width - 54, y: bounds.height - 30, width: 22, height: 22)
         copyHintIcon.frame = NSRect(x: bounds.width - 28, y: 8, width: 16, height: 16)
-        previewLabel.frame = NSRect(x: 12, y: 24, width: bounds.width - 48, height: 34)
+        previewLabel.frame = NSRect(x: 12, y: 24, width: bounds.width - 70, height: 34)
         timeLabel.frame = NSRect(x: 12, y: 7, width: bounds.width - 48, height: 14)
     }
 
-    func setHovered(_ hovered: Bool) {
-        layer?.backgroundColor = NSColor(calibratedWhite: 1.0, alpha: hovered ? 0.14 : 0.06).cgColor
-        layer?.borderColor = NSColor(calibratedWhite: 1.0, alpha: hovered ? 0.22 : 0.08).cgColor
-        deleteButton.isHidden = !hovered
-        copyHintIcon.isHidden = !hovered
+    private func updatePinAppearance() {
+        let symbolName = isPinned ? "pin.fill" : "pin"
+        if let img = NSImage(systemSymbolName: symbolName, accessibilityDescription: isPinned ? "Unpin" : "Pin") {
+            let cfg = NSImage.SymbolConfiguration(pointSize: 10.5, weight: .medium)
+            pinButton.image = img.withSymbolConfiguration(cfg)
+        }
+        pinButton.contentTintColor = isPinned
+            ? NSColor(calibratedRed: 1.0, green: 0.78, blue: 0.28, alpha: 0.96)
+            : NSColor(calibratedWhite: 1.0, alpha: 0.62)
+        pinButton.toolTip = isPinned ? "Unpin item" : "Pin item"
     }
 
-    func configure(entry: ClipboardEntry, timestamp: String, isHovered: Bool, onDelete: @escaping (UUID) -> Void) {
+    private func applyVisualState() {
+        if isPinned {
+            layer?.backgroundColor = NSColor(calibratedRed: 1.0, green: 0.80, blue: 0.30, alpha: isRowHovered ? 0.16 : 0.08).cgColor
+            layer?.borderColor = NSColor(calibratedRed: 1.0, green: 0.80, blue: 0.30, alpha: isRowHovered ? 0.42 : 0.24).cgColor
+        } else {
+            layer?.backgroundColor = NSColor(calibratedWhite: 1.0, alpha: isRowHovered ? 0.14 : 0.06).cgColor
+            layer?.borderColor = NSColor(calibratedWhite: 1.0, alpha: isRowHovered ? 0.22 : 0.08).cgColor
+        }
+        deleteButton.isHidden = !isRowHovered
+        copyHintIcon.isHidden = !isRowHovered
+        pinButton.isHidden = !(isRowHovered || isPinned)
+    }
+
+    func setHovered(_ hovered: Bool) {
+        isRowHovered = hovered
+        applyVisualState()
+    }
+
+    func configure(
+        entry: ClipboardEntry,
+        timestamp: String,
+        isHovered: Bool,
+        onTogglePin: @escaping (UUID) -> Void,
+        onDelete: @escaping (UUID) -> Void
+    ) {
         entryID = entry.id
+        isPinned = entry.isPinned
+        self.onTogglePin = onTogglePin
         self.onDelete = onDelete
         let singleLine = entry.text
             .replacingOccurrences(of: "\n", with: " ↵ ")
             .replacingOccurrences(of: "\r", with: "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
         previewLabel.stringValue = singleLine
-        timeLabel.stringValue = "\(timestamp)  •  \(entry.text.count) chars"
+        let prefix = entry.isPinned ? "Pinned  •  " : ""
+        timeLabel.stringValue = "\(prefix)\(timestamp)  •  \(entry.text.count) chars"
+        updatePinAppearance()
         setHovered(isHovered)
+    }
+
+    @objc private func pinTapped() {
+        if let entryID {
+            onTogglePin?(entryID)
+        }
     }
 
     @objc private func deleteTapped() {

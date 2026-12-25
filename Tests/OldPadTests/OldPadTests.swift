@@ -208,4 +208,44 @@ final class OldPadTests: XCTestCase {
         XCTAssertEqual(info?.downloadURL?.lastPathComponent, "OldPad.dmg")
         XCTAssertEqual(info?.notes, "Faster grid switching\nBetter memory usage")
     }
+
+    // MARK: - Clipboard Pinning & Backward Compatibility
+
+    func testClipboardEntryDecodesLegacyJSONWithoutIsPinned() throws {
+        let legacyJSON = """
+        {
+          "id": "11111111-1111-1111-1111-111111111111",
+          "text": "Hello OldPad",
+          "copiedAt": "2026-12-25T08:00:00Z"
+        }
+        """.data(using: .utf8)!
+
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let entry = try decoder.decode(ClipboardEntry.self, from: legacyJSON)
+        XCTAssertEqual(entry.text, "Hello OldPad")
+        XCTAssertFalse(entry.isPinned)
+    }
+
+    // MARK: - Layout Export & Import
+
+    func testLayoutExportImportRoundTrip() throws {
+        let fm = FileManager.default
+        let tempURL = fm.temporaryDirectory.appendingPathComponent("OldPadExportTest-\(UUID().uuidString).json")
+        defer { try? fm.removeItem(at: tempURL) }
+
+        let safari = makeApp(name: "Safari", bundleID: "com.apple.Safari", isSystem: true)
+        let notes = makeApp(name: "Notes", bundleID: "com.apple.Notes", isSystem: true)
+        let mail = makeApp(name: "Mail", bundleID: "com.apple.mail", isSystem: true)
+        let folder = FolderItem(title: "Daily", apps: [notes, mail])
+        let original = LayoutState(pages: [[.app(safari), .folder(folder)]])
+
+        try LayoutStore.shared.exportLayout(original, to: tempURL)
+        let imported = try LayoutStore.shared.decodeAndReconcile(from: tempURL, with: [safari, notes, mail], itemsPerPage: 35)
+        XCTAssertEqual(imported.pages.count, 1)
+        XCTAssertEqual(imported.pages[0].count, 2)
+        XCTAssertEqual(imported.pages[0][0].displayName, "Safari")
+        XCTAssertEqual(imported.pages[0][1].displayName, "Daily")
+        XCTAssertEqual(imported.pages[0][1].asFolder?.apps.map(\.name), ["Notes", "Mail"])
+    }
 }

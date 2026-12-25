@@ -71,6 +71,16 @@ final class LaunchpadController {
             self.folderOverlay.updateBadges()
         }
 
+        NotificationCenter.default.addObserver(
+            forName: RunningAppsService.didChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            guard let self else { return }
+            self.gridCanvas.updateRunningIndicators()
+            self.folderOverlay.updateRunningIndicators()
+        }
+
         // Automatically reload native macOS icons when system Appearance or Icon Style changes
         let distributed = DistributedNotificationCenter.default()
         for name in ["AppleInterfaceThemeChangedNotification", "AppleIconAppearanceChangedNotification"] {
@@ -347,6 +357,10 @@ final class LaunchpadController {
         clipboardPanel.onSelectEntry = { [weak self] entry in
             self?.clipboardService.copy(entry: entry)
             self?.clipboardPanel.dismiss()
+        }
+
+        clipboardPanel.onTogglePin = { [weak self] id in
+            self?.clipboardService.togglePin(id: id)
         }
 
         clipboardPanel.onDeleteEntry = { [weak self] id in
@@ -657,12 +671,14 @@ final class LaunchpadController {
         reloadQueue.async { [weak self] in
             guard let self else { return }
             let apps = AppScanner.shared.scanInstalledApps()
-            let state = LayoutStore.shared.loadAndReconcile(with: apps, itemsPerPage: itemsPerPage)
+            let hidden = AppSettings.shared.hiddenAppIDs
+            let visibleApps = apps.filter { !hidden.contains($0.id) }
+            let state = LayoutStore.shared.loadAndReconcile(with: visibleApps, itemsPerPage: itemsPerPage)
             // Only prewarm the first visible page at 160px instead of decoding every installed app up front
             let firstPageApps = state.pages.first?.compactMap { item -> AppItem? in
                 if case .app(let app) = item { return app }
                 return nil
-            } ?? Array(apps.prefix(itemsPerPage))
+            } ?? Array(visibleApps.prefix(itemsPerPage))
             IconCache.shared.prewarm(apps: firstPageApps, size: 128)
 
             DispatchQueue.main.async {
@@ -690,7 +706,9 @@ final class LaunchpadController {
     }
 
     func resetLayout() {
-        let fresh = LayoutStore.shared.resetLayout(with: installedApps, itemsPerPage: settings.itemsPerPage)
+        let hidden = settings.hiddenAppIDs
+        let visibleApps = installedApps.filter { !hidden.contains($0.id) }
+        let fresh = LayoutStore.shared.resetLayout(with: visibleApps, itemsPerPage: settings.itemsPerPage)
         layoutState = fresh
         deleteConfirmation.dismiss()
         closeFolder(animated: false)
@@ -698,6 +716,23 @@ final class LaunchpadController {
         currentQuery = ""
         searchBar.clear(resignFocus: true, notify: false)
         pushGridItems(preservePage: false, animated: true)
+    }
+
+    func exportLayout(to url: URL) throws {
+        try LayoutStore.shared.exportLayout(layoutState, to: url)
+    }
+
+    func importLayout(from url: URL) throws {
+        let hidden = settings.hiddenAppIDs
+        let visibleApps = installedApps.filter { !hidden.contains($0.id) }
+        let imported = try LayoutStore.shared.importLayout(from: url, with: visibleApps, itemsPerPage: settings.itemsPerPage)
+        layoutState = imported
+        deleteConfirmation.dismiss()
+        closeFolder(animated: false)
+        setJiggling(false)
+        currentQuery = ""
+        searchBar.clear(resignFocus: true, notify: false)
+        pushGridItems(preservePage: false, animated: isVisible)
     }
 
     private func scheduleIdleMemoryTrim() {
@@ -737,6 +772,12 @@ final class LaunchpadController {
             BadgeService.shared.refreshNow()
             gridCanvas.updateBadges()
             folderOverlay.updateBadges()
+        case .runningIndicators:
+            RunningAppsService.shared.refreshSnapshot()
+            gridCanvas.updateRunningIndicators()
+            folderOverlay.updateRunningIndicators()
+        case .hiddenApps:
+            reloadApps(initial: false)
         case .triggers, .menuBar:
             break
         case .all:
@@ -752,6 +793,9 @@ final class LaunchpadController {
             BadgeService.shared.refreshNow()
             gridCanvas.updateBadges()
             folderOverlay.updateBadges()
+            RunningAppsService.shared.refreshSnapshot()
+            gridCanvas.updateRunningIndicators()
+            folderOverlay.updateRunningIndicators()
         }
     }
 
@@ -1158,7 +1202,12 @@ final class LaunchpadController {
         let menu = NSMenu()
         switch item {
         case .app(let app):
-            let openItem = NSMenuItem(title: "Open", action: #selector(contextOpen(_:)), keyEquivalent: "")
+            let isRunning = RunningAppsService.shared.isRunning(bundleID: app.bundleID)
+            let openItem = NSMenuItem(
+                title: isRunning ? "Switch to \(app.name)" : "Open",
+                action: #selector(contextOpen(_:)),
+                keyEquivalent: ""
+            )
             openItem.target = self
             openItem.representedObject = app
             menu.addItem(openItem)
@@ -1167,6 +1216,13 @@ final class LaunchpadController {
             revealItem.target = self
             revealItem.representedObject = app
             menu.addItem(revealItem)
+
+            if isRunning {
+                let quitItem = NSMenuItem(title: "Quit \(app.name)", action: #selector(contextQuit(_:)), keyEquivalent: "")
+                quitItem.target = self
+                quitItem.representedObject = app
+                menu.addItem(quitItem)
+            }
 
             menu.addItem(NSMenuItem.separator())
 
@@ -1177,6 +1233,11 @@ final class LaunchpadController {
             )
             jiggleItem.target = self
             menu.addItem(jiggleItem)
+
+            let hideItem = NSMenuItem(title: "Hide from OldPad", action: #selector(contextHide(_:)), keyEquivalent: "")
+            hideItem.target = self
+            hideItem.representedObject = app
+            menu.addItem(hideItem)
 
             if app.isRemovable {
                 let trashItem = NSMenuItem(title: "Move to Trash…", action: #selector(contextTrash(_:)), keyEquivalent: "")
@@ -1216,8 +1277,26 @@ final class LaunchpadController {
         }
     }
 
+    @objc private func contextQuit(_ sender: NSMenuItem) {
+        guard let app = sender.representedObject as? AppItem else { return }
+        RunningAppsService.shared.runningApplication(for: app.bundleID)?.terminate()
+    }
+
+    @objc private func contextHide(_ sender: NSMenuItem) {
+        guard let app = sender.representedObject as? AppItem else { return }
+        if let activeFolderID = openFolderID,
+           let folder = layoutState.folder(withID: activeFolderID)?.folder,
+           folder.apps.count <= 2 && folder.apps.contains(where: { $0.id == app.id }) {
+            closeFolder(animated: true)
+        }
+        settings.hideApp(id: app.id)
+    }
+
     @objc private func contextToggleJiggle() {
-        setJiggling(!isJiggling)
+        let next = !isJiggling
+        DispatchQueue.main.async { [weak self] in
+            self?.setJiggling(next)
+        }
     }
 
     @objc private func contextTrash(_ sender: NSMenuItem) {
